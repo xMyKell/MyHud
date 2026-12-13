@@ -1,56 +1,115 @@
-MyHud
+# MyHud 1.0
 
-(AI) Assetto Corsa interactive HUD, made better.
+**Interactive HUD for Assetto Corsa — inspired by ACC functionality and ACC / LMU visuals.**
 
-This HUD tries to mimic Assetto Corsa Competizione functionality. I mainly play ACC and found AC1 lacking a few things.
+MyHud brings configurable racing information, multiclass standings and an interactive multifunction display (MFD) to Assetto Corsa. It is a Lua app developed with the help of AI.
 
-I don't care what you do with it: share it, edit it, whatever you want. I didn't spend a dime on it. It was fully made with a free month of an AI agent plus a bit of time "vibeprompting".
+![Version](https://img.shields.io/badge/version-1.0-blue) ![CSP](https://img.shields.io/badge/CSP-0.2.8%2B-orange) ![Lua](https://img.shields.io/badge/Lua-app-blue)
 
-Functionality is inspired by ACC. The look is a mix of ACC and LMU.
+> Requires Custom Shaders Patch (CSP) 0.2.8 or newer. No Python required.
 
-Requires Custom Shaders Patch (CSP) 0.2.8 or newer. It is a Lua app, no Python needed.
+## Features
 
-Features
+- **Timing:** position, laps, BEST / LAST / PRED, stopwatch, delta and session clock. Invalid laps are highlighted in red.
+- **Car telemetry:** fuel consumption, TC, ABS, brake bias, RPM LEDs and three pedal indicators.
+- **Tyres and brakes:** pressure (psi), temperature (°C) and target pressure deviation.
+- **Multiclass racing:** class badges, car numbers, custom class colours and manual class assignment.
+- **Radar and track map:** adjustable range, transparency, grid opacity and proximity warning distance.
+- **Custom layout:** move, scale, dim and toggle individual widgets.
+- **Controls:** keyboard and wheel bindings, with Round and GT wheel profiles.
+- **Replay support:** timing and pedal information; driver selection through standings.
 
-MFD (operated from wheel buttons, gamepad or keyboard)
+## Multifunction display (MFD)
 
-Relative: up to three cars ahead and three behind, with gaps in seconds
-Overall: seven standings positions around yours (gap to leader in a race, gap to the best lap in practice and qualifying)
-Car Electronics: the settings your car exposes (engine map and more)
-Pitstop: fuel, tyres and pressures through AC's Quick Pitstop
-Column order: position, name, class, car number
+Switch between four pages using keyboard or wheel buttons.
 
-Timing
+| Relative | Overall |
+| :---: | :---: |
+| <img src="docs/screenshots/mfd-relative.png" width="380" alt="Relative MFD"> | <img src="docs/screenshots/mfd-overall.webp" width="380" alt="Overall MFD"> |
+| Nearby cars and time gaps | Race standings, class and car number |
+| **Car electronics** | **Pit stop** |
+| <img src="docs/screenshots/mfd-electronics.png" width="380" alt="Car electronics"> | <img src="docs/screenshots/mfd-pitstop.png" width="380" alt="Pit stop"> |
+| Adjust supported car settings | Fuel, tyres and pressures via AC Quick Pitstop |
 
-BEST, LAST, PRED and delta, with a purple BEST when you have the fastest valid lap
-Invalid laps shown in red, using CSP's lap decision
-Class position and overall position in multiclass races
+## HUD configuration
 
-Classes
+### Widgets
 
-Class badges, car numbers and custom class colours in the MFD and the big standings table
-Manual class assignment per car model when the class isn't recognised
+Enable only the information you need: timing, clocks, gauges, tyres, standings, map, radar and MFD. Radar settings include transparency, grid opacity and warning distance.
 
-Widgets
+<img src="docs/screenshots/settings-widgets.webp" width="650" alt="Widgets settings">
 
-Radar, track map, tyres (pressure, temperatures, brakes), fuel calculator, pedals, RPM LEDs
-Big standings table with best laps and sectors
-Every widget can be moved, scaled and toggled in the Layout tab
+### Bindings
 
-Other
+Assign keyboard shortcuts or wheel buttons. Round and GT profiles allow separate control configurations. Standings can also use a hold-to-show mode.
 
-Replay support: click a name to switch the camera, and the HUD shows the inputs (pedals and steering) of the selected driver
-Two wheel profiles (Round and GT)
-42 languages
-Install
-Drag the ZIP into Content Manager and install it.
-Start a new session.
-Open MyHud from the apps bar on the right edge of the screen.
+<img src="docs/screenshots/settings-bindings.webp" width="650" alt="Bindings settings">
 
-If Content Manager doesn't recognise the package, extract the apps folder into your Assetto Corsa folder. You should end up with assettocorsa\apps\lua\MyHud\MyHud.lua.
+### Layout
 
-To uninstall, delete apps\lua\MyHud.
+Drag widgets with the mouse or adjust their X/Y position, scale and dimming individually. Global HUD scaling, dimming, CSP blur control and reset options are available.
 
-Using the same buttons for the MFD and looking around
+<img src="docs/screenshots/settings-layout.webp" width="650" alt="Layout settings">
 
-If the MFD uses the same buttons as the in-game look controls, unbind Look Left / Look Right / Look Back in Content Manager (Settings > Assetto Corsa > Controls). After unbinding, looking around still works with the same buttons.
+### MFD settings
+
+Enable or disable individual MFD pages, configure navigation and adjust look-back and side-view behaviour.
+
+<img src="docs/screenshots/settings-mfd.webp" width="650" alt="MFD settings">
+
+### Fuel calculator
+
+Use automatic AC/HUD values or enter race laps and consumption manually. The calculator displays required fuel, rounded-up litres, tank capacity and reserve. The original project also supports measured consumption and timed-race lap estimation.
+
+<img src="docs/screenshots/settings-fuel.webp" width="650" alt="Fuel calculator settings">
+
+### Map and car classes
+
+Choose full-track or local-range map mode, orient the map in the direction of travel and customise class colours. Assign classes automatically or manually for individual car models.
+
+Supported class labels shown in the menu: CUP, GT3, LMP1, LMP2 and TCR.
+
+<img src="docs/screenshots/settings-map.webp" width="650" alt="Map and class settings">
+
+## In-game previews
+
+| Timing | Track map |
+| :---: | :---: |
+| <img src="docs/screenshots/timing.png" width="397" alt="Timing widget"> | <img src="docs/screenshots/map.png" width="282" alt="Track map"> |
+
+<img src="docs/screenshots/widgets.png" width="586" alt="Tyres, fuel, gauges and pedals">
+
+## Default keyboard bindings
+
+| Action | Key |
+| --- | --- |
+| Standings | `Alt+T` |
+| Standings page | `Alt+N` |
+| Toggle HUD | `Alt+U` |
+| Next / previous MFD page | `→` / `←` |
+| Hide MFD | `Alt+O` |
+| MFD up / down | `Alt+I` / `Alt+K` |
+| Decrease / increase | `Alt+J` / `Alt+L` |
+| Apply | `Alt+V` |
+
+## Installation
+
+1. Install CSP 0.2.8 or newer.
+2. Drag the **MyHud application ZIP** into Content Manager and install it.
+3. Start a session and open MyHud from the in-game apps bar.
+
+For manual installation, extract the application's `apps` folder into your Assetto Corsa directory. The expected path is `assettocorsa/apps/lua/MyHud/MyHud.lua`.
+
+To uninstall, remove `apps/lua/MyHud`.
+
+### Sharing MFD and camera controls
+
+If you use the same buttons for MFD navigation and camera views, unbind **Look Left / Look Right / Look Back** in Content Manager under Settings → Assetto Corsa → Controls, then configure the corresponding options in MyHud.
+
+## Languages
+
+42 languages, according to the original project documentation. Translations were AI-generated and may contain inaccuracies.
+
+## License
+
+MIT, as stated in the original project README. See the repository's `LICENSE` file. Bundled Roboto Condensed fonts are licensed under SIL Open Font License 1.1 (`apps/lua/MyHud/OFL.txt`).
