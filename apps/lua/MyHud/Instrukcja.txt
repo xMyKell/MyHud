@@ -1,0 +1,415 @@
+MYHUD 1.0   |   Assetto Corsa na PC   |   CSP 0.2.8 lub nowszy
+
+Instalacja MyHud 1.0
+Przeciągnij ZIP do Content Managera i uruchom nową sesję. MyHud to osobna
+aplikacja: ustawienia i przypisania z Apex GT HUD się nie przenoszą, więc
+ustaw je ponownie. Stary folder apps\lua\ApexGT możesz usunąć.
+
+Język aplikacji
+U góry okna MyHud kliknij English. Na liście wybierz np. Polski,
+Nederlands, Magyar, Slovenčina lub Čeština. Kropka oznacza wybrany tryb.
+• Menu — wybrany język dotyczy ustawień i edytora. Podczas jazdy HUD i MFD są po angielsku.
+• Menu + MFD + HUD — tłumaczenie obejmuje też wszystkie widgety oraz obie tabele.
+Domyślnie wybrano English i Menu + MFD + HUD. Zmiany widać od razu.
+Wybór jest wspólny dla obu kierownic. Daj CSP kilka sekund na zapis.
+Nazwy kierowców, aut, nietypowych mieszanek i parametrów modów pochodzą z gry.
+Oznaczenia techniczne (np. ABS, TC, BB, RPM) i jednostki pozostają bez zmian.
+Po polsku BEST, LAST i PRED to „Najlepsze”, „Ostatnie” i „Prognoza”.
+W polskim MFD Relative to „Odstępy”, a Overall to „Klasyfikacja”.
+
+Radar
+Siatka i obwódka są widoczne przez cały czas działania radaru. W zakładce
+Elementy pod opcją Radar znajdziesz suwak „Krycie siatki” (domyślnie 20%).
+Ustaw 0%, aby ukryć linie. Zwiększ wartość, aby je wzmocnić. Ten suwak
+nie zmienia tła, znaczników samochodów ani ostrzeżeń.
+W zakładce Elementy pod opcją Radar znajdziesz suwak „Przezroczystość”.
+Domyślnie wynosi 96%. Przesuń go w prawo do 100%, aby całkiem ukryć tło,
+lub w lewo, żeby je przyciemnić. Suwak nie zmienia widoczności znaczników,
+linii ani ostrzeżeń. Ustawienie zapisuje się niezależnie od krycia HUD-u.
+Dłuższe i szersze znaczniki aut nie wpływają na pomiar odstępu.
+
+Radar jest domyślnie włączony. Pojawia się pod lusterkiem, gdy w promieniu
+około 12 m od obrysu Twojego samochodu znajduje się inne auto. Znika, gdy
+w pobliżu jest pusto. W trybie edycji pozostaje widoczny, żeby dało się
+go przesunąć. W powtórce środek radaru podąża za obserwowanym kierowcą.
+
+Zielony znacznik oznacza Twoje auto. Przód zawsze wskazuje górę radaru.
+Białe znaczniki rywali stają się wyraźniejsze, gdy odległość maleje.
+Żółty sektor pokazuje kierunek zbliżenia. Przy odstępie do 0,8 m zarówno
+sektor, jak i znacznik rywala zmieniają kolor na czerwony. Jeśli obok
+jedzie kilka aut, o kolorze każdego sektora decyduje najbliższe z nich.
+Krycie tła pozostałych paneli nie zmienia widoczności ostrzeżeń.
+
+W zakładce Elementy możesz wyłączyć Radar albo zmienić próg suwakiem
+„Alarm” w zakresie 0,3–2,0 m. W zakładce Układ wybierz Radar,
+żeby ustawić jego położenie i skalę. Mapa toru działa niezależnie.
+
+Odstęp jest szacowany na podstawie pozycji, ustawienia i wymiarów aut
+z CSP. Gdy brakuje wymiarów, HUD przyjmuje szerokość 1,9 m i długość 4,6 m.
+Nietypowe modele aut oraz opóźnienie na serwerze mogą wpływać na dokładność.
+
+Wygląd i czytelność
+Pod liczbą okrążeń (LAPS) w lewym górnym rogu widać lokalną godzinę komputera (HH:MM).
+W zakładce Elementy możesz wyłączyć „Zegar komputera”. Zegar na torze
+działa niezależnie.
+
+HUD rysuje tło widgetów jako półprzezroczystą czerń.
+W zakładce Układ opcja „Rozmycie CSP → Wył.” jest domyślnie zaznaczona.
+Gdy HUD jest widoczny, CSP dostaje w każdej klatce polecenie wyłączenia
+efektu matowego szkła. Może ono objąć też inne aplikacje interfejsu CSP.
+Odznacz opcję, aby przywrócić standardowy sposób rysowania CSP.
+HUD nie zmienia plików konfiguracyjnych gry ani efektów kamery.
+
+W zakładce Układ suwak „Przyciemnienie HUD” reguluje wspólne tło.
+Przy 0% widzisz tor bez przyciemnienia, a przy 100% tło jest czarne.
+Po aktualizacji zachowasz dotychczasową wartość „Krycia tła”.
+
+Wybierz widget w zakładce Układ i przesuń suwak „Przyciemnienie”,
+aby zapisać osobną wartość. Przycisk „Resetuj → Przyciemnienie HUD” przywraca
+wspólne ustawienie. Suwak tabeli znajdziesz też w zakładce Elementy,
+tuż pod opcją „Tabela graczy”. Oba zmieniają tę samą wartość.
+Radar zachowuje własną regulację. Przyciemnienie 4% w zakładce Układ
+odpowiada przezroczystości 96% w zakładce Elementy.
+
+W Relative, Overall i dużej tabeli graczy imię zastępuje inicjał, np. M.Kell
+albo L. Van Rossem. Nazwiska wieloczłonowe pozostają razem. Pojedyncze
+nicki się nie zmieniają. HUD pomija numer nadawany przez serwer przed
+pionową kreską. Przykładowo „#13 | Michal Kell” wyświetli jako „M.Kell”.
+W sesji jednej klasy w Odstępach, Klasyfikacji i dużej tabeli zobaczysz
+logo marki auta. Gdy HUD wykryje co najmniej dwie klasy, w tym miejscu
+pokaże skrót klasy, np. GT3, TCR, MX5, P2 (LMP2) lub HY (Hypercar).
+Dotyczy to całej stawki, również przy wyłączonej mapie. Kreska oznacza
+brak rozpoznanej klasy. Możesz przypisać ją ręcznie w zakładce Mapa.
+W tabeli i MFD przed skrótem klasy lub logo widnieje numer po znaku #
+z nazwy kierowcy w sesji. Jeśli go brakuje, HUD pokazuje numer samochodu z gry.
+Na obu stronach MFD kolejność kolumn to: pozycja, nazwisko, klasa auta,
+numer auta (znacznik P jest tuż za numerem), a dalej czas lub różnica.
+W powtórce kliknij nazwisko, aby zmienić kamerę.
+
+W głównej tabeli, Relative i Overall co drugi wiersz ma inny odcień.
+W dużej tabeli podświetlenie wiersza zaczyna się przed nazwiskiem.
+Odstęp oddziela turkusową ramkę od pola pozycji. Numer pozycji
+ma takie same wymiary jak u pozostałych kierowców. Wyróżnia go białe tło. Pierwsza pozycja zachowuje złote tło.
+W powtórce wyróżnienie podąża za obserwowanym kierowcą. Przy 0% przyciemnienia
+tło wszystkich wierszy znika, a znaczniki i numery pozostają widoczne.
+W Relative i Overall obserwowanego kierowcę wyróżniają błękitne linie.
+W Relative kolory odstępów i czasu po przekroczeniu mety mają stałą
+intensywność niezależnie od suwaka „Przyciemnienie HUD”. Ikony
+w nagłówku MFD wskazują wybraną stronę. Przełączaj je jak dotychczas,
+przyciskiem „Następna strona”.
+
+Gaz i hamulec
+Zielony pasek gazu wypełnia wiersz TC, a czerwony pasek hamulca wiersz
+ABS i balansu hamulców (BB). Niebieski pasek sprzęgła jest osobno poniżej.
+Długość paska pokazuje wciśnięcie pedału. W zakładce Elementy możesz
+niezależnie wyłączyć pedały lub odczyty TC, ABS i BB.
+
+Najszybsze okrążenie sesji
+Gdy Twoje prawidłowe okrążenie jest najszybsze w stawce, tylko czas obok
+napisu BEST zmienia kolor na fioletowy. Gdy ktoś go poprawi, czas wraca
+do bieli. Przy remisie co do milisekundy oba czasy są wyróżnione w tabeli.
+W powtórce pole BEST dotyczy kierowcy obserwowanego przez kamerę.
+
+Pozycja w wyścigu wieloklasowym
+Przy stoperze pierwsza liczba obok skrótu klasy oznacza miejsce w klasie
+i liczbę jej uczestników. Niżej widać miejsce w całym wyścigu i wielkość
+stawki. W powtórce obie pozycje dotyczą obserwowanego auta.
+Jeśli klasa auta jest nieznana, widzisz jedynie pozycję ogólną.
+Przypisanie klasy możesz poprawić w zakładce Mapa, również przy wyłączonej mapie.
+
+Ważność Twoich okrążeń
+Do pierwszego ważnego przejazdu pole BEST pokazuje kreski. Nieważny czas
+pojawia się na czerwono w LAST. Jeśli kolejne okrążenie jest prawidłowe,
+może ustanowić BEST, nawet gdy wcześniejsze spalone okrążenie było szybsze.
+Tabela, Overall i kalkulator paliwa korzystają z tego samego wyniku.
+
+HUD zapamiętuje decyzję CSP dla każdego ukończonego okrążenia. Sam licznik
+ścięć nie unieważnia czasu. Jeśli CSP nie przekaże decyzji przy mecie, HUD
+czeka na ustabilizowanie informacji o ostatnim okrążeniu. W tym czasie
+LAST może pojawić się nieco wcześniej niż BEST. Zapisane wcześniej powtórki
+mogą zawierać wyniki poprzedniej wersji.
+
+Paliwo
+Kalkulator liczy zapotrzebowanie na cały wyścig. Nie zmienia ustawień auta.
+W wyścigu na czas dzieli pełną długość wyścigu przez najszybszy prawidłowy
+czas kwalifikacji w całej stawce. Ułamek okrążenia zaokrągla w górę.
+Przy czasie 1:40,000 wyścig na 35 minut daje dokładnie 21 okrążeń.
+Przy 35 minutach i 1 sekundzie kalkulator przyjmie 22 okrążenia.
+Jeśli regulamin przewiduje dodatkowe okrążenie po czasie, odpowiada
+za nie osobna opcja. Przy wyścigu na okrążenia obowiązuje dystans z gry.
+
+HUD korzysta ze spalania Twojego auta w AC. Jeśli odczytu brakuje, mierzy
+zużycie między kolejnymi przejazdami przez metę, z pominięciem okrążeń
+z tankowaniem lub przejazdem przez aleję serwisową. Dane z kwalifikacji
+przechodzą do wyścigu w ramach tego samego uruchomienia gry.
+Wynik w litrach obejmuje cały dystans, bez zapasu. Wartość w pełnych
+litrach jest zaokrąglona w górę. Sprawdź też pojemność baku.
+
+Jeśli serwer nie podaje danych, wpisz je w kolumnie „Ręcznie”. Wpisany
+czas może mieć format 1:42,500 lub 102,5. Puste pole pobiera dane z AC.
+„Resetuj → AC / HUD” usuwa ręczne poprawki, także do reguły dodatkowego
+okrążenia. Kalkulator jest dostępny podczas sesji na żywo.
+
+Wyniki w trybie dla jednego gracza
+HUD pobiera najlepsze okrążenia rywali z wyników sesji i danych aut.
+W tabeli i na stronie Klasyfikacja w MFD zobaczysz czasy, które przekazała
+gra. Jeśli dostępna jest też różnica, pojawia się pod czasem w MFD.
+Gdy brakuje potwierdzonego wyniku, HUD nie wpisuje czasu całego wyścigu
+w miejsce czasu okrążenia.
+
+Wyniki online
+HUD łączy klasyfikację sesji AC z danymi poszczególnych aut. Może dzięki
+temu pokazać wyniki sprzed Twojego dołączenia, jeśli CSP je udostępnia.
+Na treningu online HUD pobiera wcześniejsze wyniki rywali niezależnie od
+ważności ich ostatniego okrążenia. Jeśli gra przekazała tylko czas, pola
+brakujących sektorów pokazują kreski do otrzymania danych.
+„1+” oznacza, że gra podała czas, ale brakuje dokładnej liczby okrążeń.
+LAPS pokazuje przejechany dystans zgodnie z licznikiem gry.
+
+Skróty i przyciski
+1. Otwórz zakładkę Skróty lub MFD i wybierz Okrągła albo GT.
+2. Kliknij pole w kolumnie Kierownica i naciśnij przycisk lub kierunek
+   krzyżaka. Na zmianę masz 12 sekund. Przycisk B 1 to pierwszy przycisk
+   urządzenia. Wykrzyknik oznacza, że HUD nie widzi przypisanego urządzenia.
+3. Pole Klawisz działa niezależnie. Użyj klawisza samodzielnie lub
+   z Ctrl, Alt i Shift. Aby usunąć przypisanie, kliknij pole i wciśnij
+   Delete. Esc anuluje. Przypisanie zajęte w tym profilu trzeba najpierw
+   zwolnić. Zwróć też uwagę na możliwe konflikty ze skrótami samej gry.
+4. Ustaw przyciski drugiego profilu i pozostaw wybraną używaną kierownicę.
+   Przed wyjściem z sesji odczekaj kilka sekund od ostatniej zmiany.
+   Autozapis CSP działa z opóźnieniem. Nie trzeba zapisywać presetu w CM.
+5. Przy zmianie obręczy ręcznie przełącz profil w zakładce Skróty lub MFD.
+
+Ustawienia przechowuje CSP w Dokumenty\Assetto Corsa\cfg\extension\state\lua.
+Dla kierownic DirectInput HUD zapamiętuje identyfikator urządzenia oraz
+przycisk lub POV. Sama zmiana kolejności urządzeń nie powinna wymagać
+ponownego przypisywania. Jeśli po zmianie portu USB lub sterownika Windows
+nada kierownicy inny identyfikator, ponownie przypisz jej przyciski.
+Dla kontrolerów XInput używany jest numer pada.
+
+Układ
+Kliknij „Przesuwaj myszką”. Możesz zamknąć okno ustawień, jeśli zasłania HUD.
+Chwyć wnętrze ramki lewym przyciskiem, przeciągnij i puść. Na dole ekranu
+możesz przełączyć widok na tabelę i osobno ustawić jej położenie. Kliknij
+„Gotowe”. CSP zapisuje położenie w procentach dostępnego miejsca.
+Po resecie układu suwak „Przyciemnienie HUD” wraca do 65%.
+
+Elementy
+Diody RPM pojawiają się na dole ekranu. Można je przesuwać i skalować
+w zakładce Układ, także przy wyłączonych zegarach. Pasek zapala się od
+55% obrotów ogranicznika. Przy 96,6% diody zmieniają kolor na niebieski
+równocześnie z ostrzeżeniem na obrotomierzu. Widok wymaga danych o limicie.
+
+Pod każdym odczytem ciśnienia widać różnicę do wartości PRESSURE_IDEAL
+z danych aktywnej mieszanki dla danej osi. +0,6 oznacza, że do optimum
+brakuje 0,6 psi. −0,3 oznacza nadmiar 0,3 psi. Sprawdzaj wartości po
+rozgrzaniu opon. Jest to różnica względem aktualnego ciśnienia na torze.
+Nie uwzględnia późniejszej zmiany temperatury. Gdy brakuje danych o osi
+lub mieszance, HUD pomija korektę. Możesz ją wyłączyć w zakładce Elementy.
+
+Odznacz „Cały tor”, aby widok przesuwał się za samochodem. Ustawienie
+„Kierunek jazdy u góry” działa zarówno w zbliżeniu, jak i na całym torze.
+Pedały pokazują gaz, hamulec i sprzęgło na paskach. Jeżeli po puszczeniu
+sprzęgła masz pełny pasek, zaznacz „Odwróć sprzęgło”.
+
+Wspólne przyciski widoku i MFD
+Gdy MFD jest ukryte lub pokazuje Relative albo Overall, przytrzymaj
+przycisk, żeby spojrzeć w wybranym kierunku. W Elektronice i Pit stopie
+te przyciski obsługują wyłącznie menu. Po wyjściu z tych stron puść
+przytrzymany przycisk i naciśnij go jeszcze raz, żeby obrócić kamerę.
+
+1. W Content Managerze usuń tylko te przypisania Look Left, Look Right
+   lub Look Back, których chcesz używać także w MFD. Sprawdź również
+   Neck FX, jeśli używasz tam tych przycisków. HUD nie wycisza skrótów
+   ustawionych równolegle w grze i nie zmienia pliku controls.ini.
+2. W MyHud → MFD wybierz profil Okrągła albo GT.
+3. Widok na boki jest domyślnie wyłączony. Przypisz przyciski do opcji
+   „Zmniejsz” i „Zwiększ”. Jeśli są już ustawione, zostaw przypisania.
+   W sekcji „Widok na boki” wybierz „Normalnie”, aby „Zmniejsz” obracało
+   kamerę w lewo, a „Zwiększ” w prawo. „Odwrotnie” zamienia kierunki
+   widoku bez zmiany działania przycisków w menu.
+4. W sekcji „Widok do tyłu” wybierz „Wiersz wyżej” lub „Wiersz niżej”
+   zgodnie z przypisaniem przycisku. Wybór działa od razu na obu
+   stronach z wynikami.
+5. Powtórz ustawienia dla drugiej kierownicy, jeśli jej używasz.
+   Po wyłączeniu lub odinstalowaniu aplikacji przywróć skróty w AC.
+
+Zmiana wartości
+Alt+V albo przypisany przycisk „Zmień” przełącza wybraną opcję
+lub zwiększa wartość. Dla TC i ABS używa polecenia zwiększenia poziomu,
+a z maksimum przechodzi do 0 (wyłączone). Alt+J i Alt+L służą do korekty
+w obu kierunkach. Tryb gry, auto i serwer mogą ograniczać dostępne zmiany.
+
+MFD w powtórce
+Przycisk „Następna strona” (domyślnie Alt+M) przełącza między Relative,
+Overall i ukryciem panelu. Alt+O od razu ukrywa panel. Skróty działają
+także na pauzie. Gdy widzisz dużą tabelę, przejście do MFD ją zamknie.
+
+W powtórce możesz też otworzyć MyHud → MFD. Kliknij „Odstępy”
+lub „Klasyfikacja”. To włączy HUD, MFD oraz wybraną stronę, jeśli były
+wyłączone. „Ukryj MFD” zamyka sam panel. Jeśli wszystkie aplikacje są
+ukryte, sprawdź Ctrl+H. Przed jazdą wybierz właściwy profil kierownicy.
+
+Powtórki i czasy
+Włącz Relative. Kliknij nazwisko, aby przełączyć obserwowane
+auto. Żółte nazwisko wskazuje kierowcę kamery. Zegary, pedały, skręt,
+mapa i czasy podążają za wyborem. Podczas jazdy kliknięcie nie zmienia auta.
+W powtórce HUD sprawdza pozycje w Relative i Overall przy każdej klatce.
+W wyścigu może pokazać wyprzedzanie na tym samym okrążeniu, zanim zmieni
+się pozycja w danych gry. Po przewinięciu ponownie przyjmuje kolejność AC.
+W Relative przez 5 sekund po mecie widać na zielono czas prawidłowego
+okrążenia danego kierowcy, gdy odczyt jest dostępny. W powtórce 5 sekund
+liczy się według czasu nagrania. Po tym czasie wraca odstęp.
+
+W nowych powtórkach HUD używa rozszerzenia CSP do zapisu czasów, trzech
+pierwszych sektorów najlepszego okrążenia, liczby okrążeń, pedałów i skrętu
+aut dostępnych w grze. Opcja „Powtórka / Zapisuj · Czasy + Pedały”
+jest domyślnie włączona i może zwiększyć plik powtórki. Dane zostają w pliku
+gry. Stare powtórki nie zawierają tego dodatku. Wówczas HUD sprawdza dane
+auta i klasyfikację sesji. Gdy ich brak, pozwól powtórce przejść bez
+przewijania przez dwie kolejne mety. Wyniki z pomiaru HUD-u są przybliżone
+i nie potwierdzają ważności okrążenia. Tabela i Overall oznaczają je znakiem ~.
+Relative wyświetla je bez tego znaku. Przewijanie resetuje
+pomiar. W powtórce Overall pokazuje czas najlepszego dostępnego okrążenia.
+Gra nie zawsze przekazuje wszystkie wejścia rywali. Brak danych może też
+wyglądać jak stałe zero. Nie są podmieniane na odczyty z Twojego auta.
+
+Sektory
+Gra może przekazać czas okrążenia bez międzyczasów. HUD zapamiętuje dostępne
+sektory i sprawdza sumę. Jeśli brakuje jednego, oblicza go przez odejmowanie
+i dodaje gwiazdkę. Przy braku większej liczby sektorów zostają kreski.
+
+MFD
+Alt+M  kolejna strona
+Poprzednia strona MFD  domyślnie bez przypisania
+Alt+O  natychmiast ukryj
+Alt+V  zmień wybraną wartość
+Alt+I / Alt+K  wiersz wyżej / niżej
+Alt+J / Alt+L  zmniejsz / zwiększ lub wyłącz / włącz
+
+W zakładce MFD wybierz strony oraz przypisz przyciski klawiatury, pada lub
+kierownicy. Unikaj przycisków używanych równocześnie przez menu pit stopu AC.
+Przyciski „Następna strona” i „Poprzednia strona” działają w obu kierunkach.
+Cofnięcie z pierwszej strony ukrywa MFD, a z ukrytego panelu otwiera ostatnią
+dostępną stronę. W powtórce dostępne są tylko Klasyfikacja i Odstępy.
+Przypisz przycisk osobno dla każdego profilu kierownicy. Oba kierunki
+pomijają wyłączone i niedostępne strony. Gdy wyświetlasz dużą tabelę, sterowanie MFD jest
+wstrzymane. Po zamknięciu tabeli wraca ostatnia strona.
+
+1. RELATIVE pokazuje do trzech aut przed Tobą i trzech za Tobą na torze,
+   także zdublowanych. Pomarańczowy plus oznacza auto przed Tobą,
+   a turkusowy minus auto za Tobą. HUD oblicza odstępy
+   w sekundach na podstawie przejazdu przez wspólne punkty toru.
+   Gdy brakuje pomiarów, np. na początku sesji, HUD szacuje odstępy
+   na podstawie położenia aut i tempa.
+2. OVERALL pokazuje siedem pozycji klasyfikacji wokół Twojej. W sesji
+   wieloklasowej widać tylko auta Twojej klasy, a numeracja i odstępy
+   dotyczą tej klasy. Na treningu
+   i w kwalifikacjach widać różnice do najlepszego okrążenia, w wyścigu
+   odstępy do lidera według szacunku CSP. Litera P oznacza aleję serwisową.
+3. CAR ELECTRONICS zawiera dostępne ustawienia samochodu. Przy Engine Map
+   użyj plusa, aby przełączyć na kolejną mapę silnika.
+4. PITSTOP korzysta z Quick Pitstop w AC. Pit Strategy wybiera zestaw,
+   a kolejne pozycje zmieniają jego ustawienia. Fuel to add oznacza litry
+   do dolania. Przytrzymaj plus lub minus, by szybciej ustawić paliwo
+   lub ciśnienie. Gdy gra nie podaje jednoznacznego oznaczenia mieszanki,
+   # oznacza numer opcji z menu gry. Dostępność opcji zależy od auta,
+   sesji i ustawień serwera. Opcje tylko do odczytu są pomijane.
+
+Samo przeglądanie stron niczego nie zmienia. Plus i minus od razu
+przekazują zmianę do AC. Ukrycie MFD nie cofa zmian. Przed pierwszym
+wyścigiem sprawdź na treningu wartości w oryginalnym menu Quick Pitstop.
+W powtórkach nie są dostępne strony edycji.
+
+Duża tabela
+Alt+T pokazuje najlepsze okrążenie każdego kierowcy i należące do niego
+sektory, do sześciu na tor. Fiolet wyróżnia najlepszy czas w każdej kolumnie
+sektorów i najszybsze okrążenie w stawce. DELTA to strata do tego
+okrążenia. LAPS to liczba ukończonych okrążeń. Kreski oznaczają brak
+danych, np. gdy serwer nie przesłał sektorów rywala. Logotyp marki
+jest ładowany z lokalnego folderu samochodu, jeśli jest dostępny.
+
+Mapa
+Opcja „Kierunek jazdy u góry” jest domyślnie włączona. Strzałka wskazuje
+górę mapy, a tor i pozycje rywali obracają się razem z kierunkiem auta.
+W powtórce kierunek wyznacza obserwowany samochód. Aby wrócić do stałej
+orientacji toru, wyłącz tę opcję. Wróci zapisane ustawienie „Obrót”.
+W zakładce Mapa wyłącz „Cały tor”, aby obserwowane auto pozostawało na środku.
+Czerwona strzałka wskazuje kierunek jazdy. Zasięg ustala rozmiar zbliżenia.
+Rysowane są wszystkie odcinki w granicach widżetu, bez wygaszania przy krawędzi.
+Rywali domyślnie oznaczają biało-szare punkty. Żółty punkt wskazuje auto
+powodujące aktywną żółtą flagę, jeśli CSP przekazuje jego identyfikator.
+Po zakończeniu flagi wraca zwykły kolor. Ogólna flaga bez wskazanego auta
+nie powoduje oznaczania przypadkowych kierowców.
+
+W sesji wieloklasowej auta z Twojej klasy zawsze mają biało-szare punkty.
+W powtórce ta reguła dotyczy klasy obserwowanego auta. Pozostałe klasy
+mają własne kolory. W zakładce Mapa włącz „Klasy / Kolory”, kliknij próbkę
+lub „Zmień” przy wybranej klasie i wybierz kolor z palety albo ustaw go
+suwakami R, G i B. Zmiany zapisują się automatycznie. „Gotowe” zamyka
+edytor. Własny kolor klasy zobaczysz na jej etykietach w obu tabelach MFD
+oraz w dużej tabeli, a na mapie wtedy, gdy jedziesz w innej klasie.
+Po wyłączeniu opcji kolory znikają, skróty klas i ustawienia pozostają.
+
+Jeśli HUD nie rozpozna klasy lub przypisze ją błędnie, w zakładce Mapa
+kliknij pole obok modelu, wpisz nazwę i wybierz „Zmień”. Przycisk „Auto”
+przywraca rozpoznawanie na podstawie tagów, metadanych, nazwy
+i identyfikatora samochodu. Serwer może stosować inny podział, którego
+CSP nie udostępnia. Ręczne przypisanie dotyczy całego modelu.
+Nieznane klasy na mapie pozostają biało-szare.
+Do narysowania trasy potrzebna jest linia AI toru (fast_lane). Położenie
+i skalę mapy oraz MFD zmienisz osobno w zakładce Układ.
+
+Instalacja
+1. Przeciągnij cały ZIP do Content Managera, otwórz menu pobierania w prawym
+   górnym rogu i wybierz Install. Uruchom nową sesję.
+2. Jeśli masz wyłączone aplikacje Lua, sprawdź ustawienia CSP i aktywację
+   MyHud w Content Managerze (Content > Miscellaneous > Lua Apps,
+   zależnie od wersji CM). Nie wymaga aplikacji Python.
+3. Na torze najedź myszą na prawą krawędź ekranu i otwórz MyHud.
+   Kliknij English i wybierz Polski. Otwórz Elementy, Skróty, Układ, MFD lub Paliwo. Po zamknięciu okna
+   HUD nadal działa.
+   Jeśli widać podwójne zegary, zamknij poprzednie aplikacje w bocznym pasku.
+   Ctrl+H ukrywa także aplikacje CSP.
+4. Jeśli CM nie rozpozna paczki, rozpakuj folder apps z ZIP-a do głównego
+   katalogu gry. Sprawdź, czy istnieje plik
+   assettocorsa\apps\lua\MyHud\MyHud.lua i obok niego MyHudLanguages.lua.
+
+Przyciski
+Alt+T  tabela graczy (włącz / wyłącz lub przytrzymaj)
+Alt+N  następna strona przy ponad 32 autach, po ostatniej wraca do pierwszej
+Alt+U  włącz / wyłącz HUD
+
+W zakładce Skróty kliknij pole przypisania i naciśnij przycisk kierownicy
+lub klawisz. Możesz zmienić przypisanie w razie konfliktu z inną aplikacją.
+Tryb przytrzymania włącza się w tej samej zakładce. W trybie przytrzymania
+możesz przypisać przyciski tabeli i zmiany strony do dwóch różnych klawiszy.
+Ustawienia i przypisania są przechowywane przez CSP.
+
+Wyświetlane dane
+• Tabela wyświetla pozycję, nazwę gracza i auto. Błękitne linie wyróżniają
+  obserwowane auto. W wyścigu kolejność pochodzi z pozycji CSP, w treningu,
+  kwalifikacjach i trybie hotlap z najlepszego czasu. Lista obejmuje
+  podłączonych graczy i AI. Przy wielu stronach otwiera się na Twojej.
+• BEST i LAST to najlepszy i poprzedni czas. PRED to prognoza końcowego
+  czasu okrążenia. Zielona delta oznacza poprawę. Do wyznaczenia delty
+  i PRED potrzebne jest okrążenie odniesienia. Czerwony stoper sygnalizuje
+  nieważne okrążenie, jeśli gra przekazuje tę informację.
+• Zegar na górze pokazuje czas do końca lub numer okrążenia i dystans
+  wyścigu na okrążenia. Godzina po prawej to czas na torze.
+• Fuel to litry w baku, Laps to zasięg, Fuel/Lap to szacunek AC w litrach
+  na okrążenie. Brak danych oznaczono kreskami. AC może potrzebować kilku
+  okrążeń, zanim poda spalanie. TC, ABS i BB zależą od modelu auta.
+• Ciśnienie opon jest podane w psi. Pasy pokazują temperatury zewnętrzne,
+  środkowe i wewnętrzne. Włącz opcję °C, aby zobaczyć temperaturę rdzenia.
+  Kolory są orientacyjne. Niebieski oznacza niską temperaturę, zielony
+  okolice optimum, żółty i czerwony coraz wyższą. Gdy nie ma danych
+  o optimum opony, aplikacja przyjmuje 85°C. Wewnętrzne wąskie paski
+  pokazują temperaturę hamulców. Szary oznacza brak odczytu.
+• Podczas jazdy panele odnoszą się do auta gracza. W powtórkach i na
+  niektórych serwerach zakres dostępnej telemetrii może być ograniczony.
+
+Odinstalowanie
+Zamknij grę i usuń wyłącznie folder apps\lua\MyHud.
+
+Fonty Roboto Condensed (Regular, Bold) na licencji SIL OFL 1.1, patrz OFL.txt.
