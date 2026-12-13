@@ -6,7 +6,7 @@ MyHud brings configurable racing information, multiclass standings and an intera
 
 ![Version](https://img.shields.io/badge/version-1.0-blue) ![CSP](https://img.shields.io/badge/CSP-0.2.8%2B-orange) ![Lua](https://img.shields.io/badge/Lua-app-blue)
 
-> Requires Custom Shaders Patch (CSP) 0.2.8 or newer.
+> Requires Custom Shaders Patch (CSP) 0.2.8 or newer. No Python required.
 
 ## Features
 
