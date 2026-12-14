@@ -1,6 +1,6 @@
 <div align="center">
 
-# MYHUD 1.0
+# MYHUD
 
 **Your race. Your information. Your layout.**
 
