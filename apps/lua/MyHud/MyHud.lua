@@ -1786,6 +1786,8 @@ function G.mapArrow(x,y,dx,dz,zoom,caution)
   arrow(k,caution and yellow or G.mapRed)
 end
 G.mapRed=color(250,28,47)
+G.mapDigitSegments={[0]='1111110','0110000','1101101','1111001','0110011','1011011','1011111','1110000','1111111','1111011'}
+G.mapDigitLines={{0,0,1,0},{1,0,1,.5},{1,.5,1,1},{0,1,1,1},{0,.5,0,1},{0,0,0,.5},{0,.5,1,.5}}
 local function drawMap(sim,car,minimal)
   local tr=initTrack(sim)
   if not tr then return end
@@ -1887,15 +1889,20 @@ local function drawMap(sim,car,minimal)
     if not present(c,i) or (i~=focusID and (not c.isActive or c.isHidingLabels)) then return end
     local x,z=project(c.position)
     if zoom and (abs(x)>146 or abs(z)>130) or not zoom and (abs(x)>=130 or abs(z)>=114) then return end
+    local p=v(139+x,123+z)
+    local pos=(G.mapPositions and G.mapPositions[i]) or c.racePosition or 0
+    local numbered=pos>0 and pos<1000
+    if not numbered then pos=0 end
+    local r=7+(i==cause and 1 or 0)
     if i==focusID then
       G.mapArrow(139+x,123+z,fx*co-fz*si,fx*si+fz*co,zoom,i==cause)
-    else
-      local p=v(139+x,123+z)
-      local r=(zoom and 6.7 or 4.2)+(i==cause and 1 or 0)
-      ui.drawCircleFilled(p,(r+1.35)*s,shadow,22)
-      ui.drawCircleFilled(p,(r+.85)*s,outline,22)
-      ui.drawCircleFilled(p,r*s,G.mapStyle.dot(sim,i,focusID),22)
+      return
     end
+    local tint=G.mapStyle.dot(sim,i,focusID)
+    ui.drawCircleFilled(p,(r+1.35)*s,shadow,22)
+    ui.drawCircleFilled(p,(r+.85)*s,outline,22)
+    ui.drawCircleFilled(p,r*s,tint,22)
+    label(139+x-r,123+z-r,2*r,2*r,numbered and tostring(math.floor(pos)) or '?',pos>=100 and 8 or 10,ink,center)
   end
   for i=sim.carsCount-1,0,-1 do
     if i~=focusID and i~=cause then marker(i) end
@@ -2233,7 +2240,10 @@ local function refresh(sim,details,quick)
   -- race standings (including replay position corrections).
   local cl=sim.raceSessionType==ac.SessionType.Race and G.mapStyle.multi and G.mapStyle.byCar[focusID]
   G.classPos,G.classSize,G.gridClasses=nil,0,G.mapStyle.byCar
+  G.mapPositions=G.mapPositions or {}
+  for id in pairs(G.mapPositions) do G.mapPositions[id]=nil end
   for i=1,n do
+    G.mapPositions[grid[i].id]=i
     grid[i].rank=i
     if cl and G.mapStyle.byCar[grid[i].id]==cl then
       G.classSize=G.classSize+1
@@ -3537,7 +3547,7 @@ function script.drawHUD()
   local full=(open and cfg.board) or (editing and editTable)
   local details=full or cfg.mfd and (mode==1 or mode==2)
   age=age+ui.deltaTime()
-  if details or cfg.timing and cfg.position then
+  if details or cfg.map or cfg.timing and cfg.position then
     if not replay or age>.20 or sessionID~=sim.currentSessionIndex or G.gridClasses~=G.mapStyle.byCar or details and not haveNames then
       refresh(sim,details,false)
     elseif replay then
