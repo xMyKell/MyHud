@@ -66,11 +66,26 @@ The optional turn indicator shows the corner number and name when available, wit
 
 Separate progressive shift lights provide a visual RPM cue approaching the rev limiter.
 
-### Track map and proximity radar
+### Track map
 
 <img src="assets/map.webp" alt="Track map detail" width="250">
 
-The configurable track map shows car positions and direction, with full-track and local views, rotation, range and class-colour options. Class colours apply to multiclass sessions. A **yellow dot** highlights a driver associated with a yellow-flag incident, helping you identify the affected car on the track map. The proximity radar provides a separate nearby-car awareness display with configurable appearance and range.
+The configurable track map shows car positions and direction, with full-track and local views, rotation, range and class-colour options. Class colours apply to multiclass sessions. A **yellow dot** highlights a driver associated with a yellow-flag incident, helping you identify the affected car on the track map.
+
+### Proximity radar
+
+<img src="assets/radar.webp" alt="Proximity radar showing nearby cars and directional collision warnings" width="206">
+
+The proximity radar helps you race side by side and stay aware of nearby traffic without looking away from the track. It displays the relative position, size and orientation of surrounding cars in real time.
+
+| Indicator | Meaning |
+| --- | --- |
+| Green car | Your own car. |
+| White car | Nearby opponent; distant cars fade out. |
+| Yellow sector | An opponent is approaching within the warning range. |
+| Red sector and red car | An opponent is critically close. |
+
+Directional warnings cover the front, rear and both sides of the car. The radar automatically hides when no opponents are within range. Its position, scale, background transparency, grid opacity and critical-distance threshold are configurable.
 
 ### Standings
 
@@ -120,6 +135,8 @@ A dedicated layout automatically replaces the live HUD during replay. Follow the
 
 **Designed for easy replay navigation and stewarding.** The replay widgets make it easier to follow drivers, locate incidents and understand the race context. The dedicated pedal display keeps throttle, brake and clutch inputs visible alongside the on-track action, helping race stewards review incident reports without having to take their eyes off the replay or switch between telemetry apps.
 
+As a steward at Low Fuel Motorsport (LFM) myself, nothing would make me happier than seeing drivers submit incident reports with MyHud visible in their replay footage.
+
 ## Real Penalty integration (experimental)
 
 | Badge | Meaning |
@@ -135,7 +152,7 @@ MyHud attempts to read local Real Penalty session logs in online sessions and di
 
 1. Install Assetto Corsa and Custom Shaders Patch (CSP 0.2.11 was used for development/testing).
 2. Download the MyHud release ZIP from this repository's Releases section once published.
-3. Extract into the Assetto Corsa root directory, keeping `apps/lua/MyHud/` intact. Or simply drag and drop the .zip into Content Manager.
+3. Extract into the Assetto Corsa root directory, keeping `apps/lua/MyHud/` intact.
 4. Enable MyHud in the in-game app sidebar (and Content Manager app settings if required).
 5. Open **MyHud 1.0** and configure widgets and controls.
 
