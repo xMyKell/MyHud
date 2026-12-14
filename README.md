@@ -135,7 +135,7 @@ MyHud attempts to read local Real Penalty session logs in online sessions and di
 
 1. Install Assetto Corsa and Custom Shaders Patch (CSP 0.2.11 was used for development/testing).
 2. Download the MyHud release ZIP from this repository's Releases section once published.
-3. Extract into the Assetto Corsa root directory, keeping `apps/lua/MyHud/` intact.
+3. Extract into the Assetto Corsa root directory, keeping `apps/lua/MyHud/` intact. Or simply drag and drop the .zip into Content Manager.
 4. Enable MyHud in the in-game app sidebar (and Content Manager app settings if required).
 5. Open **MyHud 1.0** and configure widgets and controls.
 
