@@ -154,7 +154,7 @@ MyHud attempts to read local Real Penalty session logs in online sessions and di
 2. Download the MyHud release ZIP from this repository's Releases section once published.
 3. Extract into the Assetto Corsa root directory, keeping `apps/lua/MyHud/` intact. Or simply drag and drop the .zip file into Content Manager
 4. Enable MyHud in the in-game app sidebar (and Content Manager app settings if required).
-5. Open **MyHud 1.0** and configure widgets and controls.
+5. Open **MyHud** and configure widgets and controls.
 
 No separate MyHud camera script is required. Real Penalty is optional.
 
@@ -176,7 +176,7 @@ MyHud is intended for single-player, online and replay use. Available telemetry,
 
 <div align="center">
 
-**MyHud 1.0** · Built for Assetto Corsa
+**MyHud** · Built for Assetto Corsa
 
 </div>
 
