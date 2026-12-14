@@ -18,6 +18,8 @@ A customizable racing HUD for Assetto Corsa and Custom Shaders Patch.
 > This entire project was created with the help of AI. MyHud is a free, non-commercial project, and you are welcome to use, modify, share or build upon it however you like, respecting any third-party licenses.
 >
 > I don't know whether there will be future updates. If something doesn't work the way you want, or you have an idea for a new feature, just give the MyHud package to your favourite AI agent and tell it what you want to change. That's exactly how I made it!
+>
+> The original goal of MyHud was to recreate the HUD functionality of Assetto Corsa Competizione (ACC). ACC is my main sim and the one I feel most attached to. I simply wasn’t satisfied with the other HUDs available for Assetto Corsa, so I decided to build something that suited my own needs. While the functionality is inspired by ACC, the visual design takes inspiration from Le Mans Ultimate (LMU).
 
 ![MyHud cockpit](assets/cockpit.webp)
 
