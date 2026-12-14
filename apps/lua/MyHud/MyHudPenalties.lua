@@ -1,4 +1,4 @@
--- MyHud 1.0
+-- MyHud
 -- Read-only experimental Real Penalty client log integration.
 local P={rows={},elapsed=0,offset=0,carry=''}
 local function kind(s)

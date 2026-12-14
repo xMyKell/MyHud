@@ -1,4 +1,5 @@
--- MyHud 1.0 • Assetto Corsa + CSP
+-- MyHud • Assetto Corsa + CSP
+-- Release version is read from manifest.ini (single source of truth).
 local fmt, floor, min, max, abs = string.format, math.floor, math.min, math.max, math.abs
 local function limit(x, a, b) return max(a, min(x,b)) end
 local function valid(t) return t and t > 0 and t < 86400000 end
@@ -3896,7 +3897,13 @@ function script.settings()
   ui.pushDWriteFont(D.font)
   D.width=limit(ui.availableSpaceX()-4,340,620)
   ui.pushDWriteFont(D.font..';Weight=Bold')
-  ui.dwriteTextAligned('MyHud 1.0',23,ui.Alignment.Start,ui.Alignment.Center,vec2(D.width,34),false,D.white)
+  if not D.releaseVersion then
+    local ok, raw = pcall(function() return io.load(ac.getFolder(ac.FolderID.Root)..'/apps/lua/MyHud/manifest.ini') end)
+    D.releaseVersion = ok and type(raw)=='string' and raw:match('VERSION%s*=%s*([%d%.]+)') or ''
+  end
+  ui.dwriteTextAligned('MyHud',23,ui.Alignment.Start,ui.Alignment.Center,vec2(D.width-100,34),false,D.white)
+  ui.sameLine()
+  ui.dwriteTextAligned(D.releaseVersion~='' and 'v.'..D.releaseVersion or '',14,ui.Alignment.End,ui.Alignment.Center,vec2(92,34),false,rgbm(.7,.7,.7,1))
   ui.popDWriteFont()
   check('enabled','HUD',D.width*.32)
   D.languages()

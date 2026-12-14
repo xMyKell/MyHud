@@ -1,4 +1,4 @@
--- MyHud 1.0 | UTF-8. Each line follows the same order as the keys below.
+-- MyHud | UTF-8. Each line follows the same order as the keys below.
 local fields={
   "code","name","menu","widgets","binds","layout","fuel","timing","position","laps","timer","pc","session","track","dash","pedals","bias","invert","tyres","brakes","pressure","temp","target","throttle","brake","clutch","best","last","pred","lapShort","fuelLap","pitLane","practice","qual","hotlap","attack","drift","drag","sessionLabel","posShort","driver","car","number","lapTime","delta","fullMap","classes","colors","auto","unknown","soft","medium","hard","wet","inter","dry","radar",
   "board","dim","map","fixed","range","rotate","opacity","alert","replay","record","page","next","previous","hide","up","down","less","more","apply","hold","round","wheel","key","action",

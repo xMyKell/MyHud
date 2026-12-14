@@ -1,4 +1,4 @@
--- MyHud 1.0
+-- MyHud
 -- Per-session car classes and colours. Read metadata once per model.
 return function(cfg)
   local map={byCar={},classes={},cars={},timer=0,multi=false}
