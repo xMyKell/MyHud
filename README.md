@@ -70,7 +70,7 @@ Separate progressive shift lights provide a visual RPM cue approaching the rev l
 
 <img src="assets/map.webp" alt="Track map detail" width="250">
 
-The configurable track map shows car positions and direction, with full-track and local views, rotation, range and class-colour options. Class colours apply to multiclass sessions. The proximity radar provides a separate nearby-car awareness display with configurable appearance and range.
+The configurable track map shows car positions and direction, with full-track and local views, rotation, range and class-colour options. Class colours apply to multiclass sessions. A **yellow dot** highlights a driver associated with a yellow-flag incident, helping you identify the affected car on the track map. The proximity radar provides a separate nearby-car awareness display with configurable appearance and range.
 
 ### Standings
 
@@ -149,6 +149,8 @@ For shared camera/MFD buttons, unbind the corresponding look controls in Content
 
 The application includes 42 selectable interface languages and in-app configuration guidance. Some motorsport abbreviations and car-provided labels remain unchanged.
 
+All 42 language versions were prepared with the help of AI, so apologies if some translations sound a little odd or unnatural.
+
 ## Compatibility and feedback
 
 MyHud is intended for single-player, online and replay use. Available telemetry, electronic controls, pit options and corner names vary by car, track and CSP version. Report issues with your CSP version, car, track, session type and a screenshot where possible.
@@ -160,3 +162,5 @@ MyHud is intended for single-player, online and replay use. Available telemetry,
 **MyHud 1.0** · Built for Assetto Corsa
 
 </div>
+
+*And yes, this GitHub README was written with the help of AI too.*
