@@ -1,5 +1,5 @@
 -- MyHud • Assetto Corsa + CSP
--- Release version is read from manifest.ini (single source of truth).
+-- Release version must match manifest.ini.
 local fmt, floor, min, max, abs = string.format, math.floor, math.min, math.max, math.abs
 local function limit(x, a, b) return max(a, min(x,b)) end
 local function valid(t) return t and t > 0 and t < 86400000 end
@@ -22,7 +22,7 @@ local panels = {
   {'turn',false, 50,8, 240,42},
   {'fuelPlan',false, 97,20, 340,152}
 }
-local layout = { replayAutoV14=true,replayTurnSource="AUTO",replayLaps=true,replayTurns=true,replayDash=true,replayPedals=true,replayDashPedals=false,replayRelative=true,replayMap=false,replayMapFixed=true,replayMapHeading=false,replayMapRadius=175,replayMapRotation=180,language="en", translateMFD=true, enabled=true, pcClock=true, noFrost=true, zoom=100, hold=false, pedals=true, fuel=true, aids=true,
+local layout = { replayAutoV14=true,replayTurnSource="AUTO",replayLaps=true,replaySession=true,replayClock=true,replayTurns=true,replayDash=true,replayPedals=true,replayDashPedals=false,replayRelative=true,replayMap=false,replayMapFixed=true,replayMapHeading=false,replayMapRadius=175,replayMapRotation=180,language="en", translateMFD=true, enabled=true, pcClock=true, noFrost=true, zoom=100, hold=false, pedals=true, fuel=true, aids=true,
   delta=true, times=true, position=true, timer=true, temps=false, pressure=true, psiDelta=true, clock=true,
   fixedMap=false, headingUp=true, multiColors=true, mapColors="", mapModels="", record=true, radarRed=.8, radarTransparency=96, radarGridOpacity=20, radius=175, rotation=180, opacity=65, tyreFree=false, flipClutch=false,
   gt=false,backGT=0,backRound=0,sidesGT=0,sidesRound=0,
@@ -52,7 +52,7 @@ for n=1,2 do
     layout[id..'_wheel']=''
   end
 end
-local replayPanels={{'replayDashLayout',false,99.3,99,368,225},{'replayRelativeLayout',false,1.6,35,392,746},{'replayInfoLayout',false,50,1.2,240,88},{'replayPedalsLayout',false,79,99,126,180},{'replayMapLayout',false,99,15,278,246}}
+local replayPanels={{'replayDashLayout',false,99.3,99,368,225},{'replayRelativeLayout',false,1.6,35,392,746},{'replayInfoLayout',false,50,1.2,240,88},{'replayPedalsLayout',false,79,99,126,180},{'replayMapLayout',false,99,15,278,246},{'replaySessionLayout',false,75,0,372,42}}
 for _,p in ipairs(replayPanels) do
   local id=p[1]; defs[id]=p
   layout[id..'X'],layout[id..'Y'],layout[id..'Scale'],layout[id..'Dim']=p[3],p[4],100,-1
@@ -67,6 +67,65 @@ if not cfg.releaseFactory10 then
   end
   cfg.releaseFactory10=true
 end
+-- Per-model HUD settings. Existing storage remains the immutable starting
+-- layout for new models; global controls and language still use that storage.
+local function selectCarProfile() end
+do
+  local base=cfg
+  local store=ac.storage({carProfilesV102=''})
+  local profiles,active={},nil
+  local global={language=true,translateMFD=true,gt=true,backGT=true,backRound=true,
+    sidesGT=true,sidesRound=true,hold=true,releaseFactory10=true,enabled=true,
+    mapColors=true,mapModels=true,record=true}
+  local function perCar(k)
+    return layout[k]~=nil and not global[k] and not k:match('^bind%d_')
+  end
+  local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',c:byte()) end)) end
+  local function unhex(s) return (s:gsub('%x%x',function(c) return string.char(tonumber(c,16)) end)) end
+  for model,key,value in store.carProfilesV102:gmatch('([^|\n]+)|([^|\n]+)|([^\n]*)') do
+    if perCar(key) then
+      local v=unhex(value)
+      local t=type(layout[key])
+      if t=='boolean' then v=v=='true' elseif t=='number' then v=tonumber(v) end
+      if v~=nil then
+        profiles[model]=profiles[model] or {}
+        profiles[model][key]=v
+      end
+    end
+  end
+  local function save()
+    local lines={}
+    for model,profile in pairs(profiles) do
+      for k,v in pairs(profile) do lines[#lines+1]=model..'|'..k..'|'..hex(tostring(v)) end
+    end
+    store.carProfilesV102=table.concat(lines,'\n')
+  end
+  selectCarProfile=function()
+    if active then return end -- AC loads a new Lua session when changing player car.
+    local ok,model=pcall(ac.getCarID,0)
+    if not ok or type(model)~='string' or model=='' then return end
+    model=hex(model)
+    local profile=profiles[model]
+    if not profile then
+      profile={}
+      for k in pairs(layout) do if perCar(k) then profile[k]=base[k] end end
+      profiles[model]=profile
+      save()
+    end
+    active=profile
+  end
+  cfg=setmetatable({}, {
+    __index=function(_,k)
+      if active and perCar(k) and active[k]~=nil then return active[k] end
+      return base[k]
+    end,
+    __newindex=function(_,k,v)
+      if active and perCar(k) then
+        if active[k]~=v then active[k]=v; save() end
+      else base[k]=v end
+    end
+  })
+end
 local L=require('MyHudLanguages')
 local T,M
 local function useLanguage()
@@ -77,7 +136,7 @@ end
 useLanguage()
 -- IDs are never derived from translated labels. DWrite supports non-Latin
 -- scripts without depending on the current CSP ImGui font atlas.
-local D={font='Segoe UI:@System',white=rgbm(1,1,1,1)}
+local D={menuScale=1,font='Segoe UI:@System',white=rgbm(1,1,1,1)}
 function D.fit(str,size,w)
   if ui.measureDWriteText then
     local x=ui.measureDWriteText(str,size).x
@@ -87,23 +146,31 @@ function D.fit(str,size,w)
 end
 function D.caption(str,left,right,align)
   local a,b=ui.itemRectMin(),ui.itemRectMax()
-  a=vec2(a.x+(left or 4),a.y)
-  b=vec2(b.x-(right or 4),b.y)
-  ui.dwriteDrawTextClipped(str,D.fit(str,15,b.x-a.x),a,b,align or ui.Alignment.Center,ui.Alignment.Center,false,D.white)
+  a=vec2(a.x+(left or 4)*D.menuScale,a.y)
+  b=vec2(b.x-(right or 4)*D.menuScale,b.y)
+  ui.dwriteDrawTextClipped(str,D.fit(str,15*D.menuScale,b.x-a.x),a,b,align or ui.Alignment.Center,ui.Alignment.Center,false,D.white)
 end
 function D.btn(id,str,w,h)
-  local hit=ui.button('##'..id,vec2(w,h or 26))
+  local hit=ui.button('##'..id,vec2(w,(h or 26)*D.menuScale))
   D.caption(str)
   return hit
 end
 function D.text(str,w,c)
   w=w or D.width
-  ui.dwriteTextAligned(str,D.fit(str,15,w),ui.Alignment.Start,ui.Alignment.Center,vec2(w,21),false,c or D.white)
+  ui.dwriteTextAligned(str,D.fit(str,15*D.menuScale,w),ui.Alignment.Start,ui.Alignment.Center,vec2(w,21*D.menuScale),false,c or D.white)
 end
 function D.toggle(id,str,active,w)
-  local hit=ui.checkbox('##'..id,active)
+  local k=D.menuScale
+  local hit=ui.invisibleButton('##'..id,vec2(22*k,22*k))
+  local a,b=ui.itemRectMin(),ui.itemRectMax()
+  ui.drawRectFilled(a,b,rgbm(.09,.13,.18,1))
+  if active then
+    local c=rgbm(.39,.73,1,1)
+    ui.drawLine(a+vec2(4*k,11*k),a+vec2(9*k,16*k),c,2.5*k)
+    ui.drawLine(a+vec2(9*k,16*k),a+vec2(18*k,6*k),c,2.5*k)
+  end
   ui.sameLine()
-  D.text(str,(w or D.width)-34)
+  D.text(str,(w or D.width)-34*D.menuScale)
   return hit or ui.itemClicked()
 end
 function D.panel(id)
@@ -112,6 +179,7 @@ function D.panel(id)
   if id=='replayRelativeLayout' then return T.relative or 'Relative' end
   if id=='replayPedalsLayout' then return T.pedals or 'Pedals' end
   if id=='replayMapLayout' then return T.map or 'Track map' end
+  if id=='replaySessionLayout' then return T.session end
   if id=='replayInfoLayout' then return T.lap..' / '..T.turn end
   if id=='leds' then return 'LED / RPM' end
   if id=='radar' then return T.radar end
@@ -1084,13 +1152,36 @@ local function overlay(gui)
   D.label(223,0,187,42,T.done,17,white,center)
 end
 
-function G.classChip(x,y,w,h,code,tint,textDy)
+local logos={}
+local function logo(id)
+  local model=ac.getCarID(id)
+  if not model or model=='' then return nil end
+  if not logos[model] then logos[model]=ac.getFolder(ac.FolderID.ContentCars)..'/'..model..'/ui/badge.png' end
+  return logos[model]
+end
+function G.classChip(x,y,w,h,code,tint,textDy,brandLogo)
+  if code=='—' then
+    box(x,y,w,h,G.chip,4)
+    if brandLogo and ui.isImageReady(brandLogo) then
+      local sz=min(w-4,h-2)
+      ui.drawImage(brandLogo,v(x+(w-sz)/2,y+(h-sz)/2),v(x+(w+sz)/2,y+(h+sz)/2))
+    else
+      D.label(x,y+(textDy or 0),w,h,'NC',min(16,h-1),ink,center)
+    end
+    return
+  end
   local dark=tint and .213*tint.r^2.2+.715*tint.g^2.2+.072*tint.b^2.2<.19
   box(x,y,w,h,tint or G.chip,4)
   D.label(x,y+(textDy or 0),w,h,code,min(16,h-1),dark and white or ink,center)
 end
-local function timing(car,pos,count)
-  panel('timing')
+G.timingFlagColors={}
+for name,tint in pairs({Caution={225,181,38},FasterCar={48,119,220},Start={42,175,100},SessionSuspended={205,52,58},Stop={25,25,25},ReturnToPits={220,125,40},OneLapLeft={220,220,220},Finished={180,180,180},MechanicalFailure={220,125,40},Unsportsmanlike={150,150,150},Slippery={225,181,38},Code60={145,80,190}}) do
+  local flag=ac.FlagType[name]
+  if flag~=nil then G.timingFlagColors[flag]=tint end
+end
+local function timing(car,pos,count,sim)
+  local tint=G.timingFlagColors[sim.raceFlagType]
+  panel('timing',tint and 142 or nil)
   local lapHeight=cfg.pcClock and 128 or 104
   local positionHeight=cfg.times and 128 or lapHeight
   local res=results[focusID]
@@ -1130,7 +1221,7 @@ local function timing(car,pos,count)
       local code,tint=G.mapStyle.badge(focusID)
       local h=30+extra/3
       local chipH=18+extra/6
-      G.classChip(4,rule+(h-chipH)/2,28,chipH,code,tint)
+      G.classChip(4,rule+(h-chipH)/2,28,chipH,code,tint,nil,logo(focusID))
       D.label(33,rule,40,h,G.classPos..'/'..G.classSize,21+extra/6,white,center)
       local y=rule+h
       line(10,y,65,y,G.divider)
@@ -1181,6 +1272,9 @@ local function timing(car,pos,count)
     row(77,M.last,last,res and res.lastBad and hotRed or white)
     row(102,M.pred,hasRef and pred or 0,white)
   end
+  if tint then
+    box(0,132,382,10,color(tint[1],tint[2],tint[3],1),3)
+  end
 end
 
 local sessions={'practice','qual','race','hotlap','attack','drift','drag'}
@@ -1188,25 +1282,26 @@ function D.hudWord(key)
   if M==L.en then return M[key]:upper() end
   return M[key]
 end
-local function sessionClock(sim,car)
-  panel('session')
-  local sess=ac.getSession(sim.currentSessionIndex)
+local function sessionClock(sim,car,rep)
+  local showClock=rep and cfg.replayClock or not rep and cfg.clock
+  panel(rep and 'replaySessionLayout' or 'session',42,showClock and 372 or 271)
+  local sess=sim.currentSessionIndex>=0 and ac.getSession(sim.currentSessionIndex) or nil
   local time=sim.sessionTimeLeft
   local left='--:--'
   if sess and sess.laps>0 and not sess.isTimedRace and sim.raceSessionType==ac.SessionType.Race then
-    local r=results[focusID]
+    local r=not rep and results[focusID]
     left=fmt('%d / %d',min((r and r.laps or car.lapCount)+1,sess.laps),sess.laps)
-  elseif time>=0 and time<86400000 then
+  elseif time and time>=0 and time<86400000 then
     local t=math.ceil(time/1000)
     left=fmt('%02d:%02d',floor(t/60),t%60)
   end
-  local right=cfg.clock and 372 or 271
-  if not cfg.clock then ox=(W-right*s)*cfg.sessionX/100 end
-  local c=sim.raceFlagType==ac.FlagType.Caution and yellow or sim.raceFlagType==ac.FlagType.FasterCar and blue or green
+  local right=showClock and 372 or 271
+  local tint=G.timingFlagColors[sim.raceFlagType]
+  local c=tint and color(tint[1],tint[2],tint[3],1) or green
   G.card(0,0,right,42,6)
   box(118,9,4,24,c,1) box(235,9,4,24,c,1)
   label(18,1,98,40,left,#left>6 and 21 or 27,white,center)
-  if cfg.clock then
+  if showClock then
     if M==L.en then
       label(249,1,68,40,fmt('%d:%02d',(sim.timeHours+11)%12+1,sim.timeMinutes),25,white,center)
     else
@@ -1215,7 +1310,7 @@ local function sessionClock(sim,car)
   end
   ui.pushDWriteFont(D.special(M) and D.font or normal)
   D.label(126,1,106,40,D.hudWord(sessions[sim.raceSessionType] or 'sessionLabel'),18,white,center)
-  if cfg.clock and M==L.en then label(315,1,38,40,sim.timeHours>=12 and 'PM' or 'AM',19,dim) end
+  if showClock and M==L.en then label(315,1,38,40,sim.timeHours>=12 and 'PM' or 'AM',19,dim) end
   ui.popDWriteFont()
 end
 
@@ -1960,13 +2055,6 @@ end
 
 local grid,me,sessionID,haveNames={},1,-1,false
 local fastest,mins,sectors,near=nil,{},3,{}
-local logos={}
-local function logo(id)
-  local model=ac.getCarID(id)
-  if not model or model=='' then return nil end
-  if not logos[model] then logos[model]=ac.getFolder(ac.FolderID.ContentCars)..'/'..model..'/ui/badge.png' end
-  return logos[model]
-end
 function D.entry(raw)
   local name=raw:gsub('^\239\187\191',''):gsub('\194\160',' '):gsub('\226\128[\128-\139]',' ')
     :gsub('\226\128\175',' '):gsub('%s+',' '):gsub('^ ',''):gsub(' $','')
@@ -2003,7 +2091,7 @@ local function number(r,x,y,h,compact,selectedBoardRow,classFirst,dy,textDy)
   box(x,top,44,ch,selectedBoardRow and white or G.chip,4)
   D.label(x,y+dy+textDy,44,h,r.number,min(18,h-4),ink,center)
   if code then
-    G.classChip(badge,top,32,ch,code,tint,textDy)
+    G.classChip(badge,top,32,ch,code,tint,textDy,r.logo)
   elseif not compact and r.logo and ui.isImageReady(r.logo) then
     local sz=ch-2
     box(badge,top,29,ch,G.chip,4)
@@ -3355,7 +3443,36 @@ function G.updateRelativeLaps(sim, dt, rep)
 end
 
 local replayRenderFrame
+D.releaseVersion = '1.0.2'
+function D.checkUpdate()
+  if D.updateState=='checking' then return end
+  D.availableVersion=nil
+  D.updateError=nil
+  D.updateState='checking'
+  if not web or not web.get then D.updateState='error' D.updateError='Web API unavailable' return end
+  local ok,requestError=pcall(web.get,'https://api.github.com/repos/xMyKell/MyHud/releases/latest',
+    {['User-Agent']='MyHud', ['Accept']='application/vnd.github+json'},function(err,response)
+      D.updateState='error'
+      if err then D.updateError=tostring(err) return end
+      if not response then D.updateError='Empty response' return end
+      if response.status~=200 then D.updateError='HTTP '..tostring(response.status) return end
+      if type(response.body)~='string' then D.updateError='Invalid response body' return end
+      local tag=response.body:match('"tag_name"%s*:%s*"([^"%s]+)"')
+      if not tag then D.updateError='Missing release tag' return end
+      local a,b,c=tag:match('^[vV]?%.?(%d+)%.(%d+)%.(%d+)$')
+      if not a then D.updateError='Invalid tag: '..tag return end
+      a,b,c=tonumber(a),tonumber(b),tonumber(c)
+      local x,y,z=D.releaseVersion:match('^(%d+)%.(%d+)%.(%d+)$')
+      x,y,z=tonumber(x),tonumber(y),tonumber(z)
+      if a>x or a==x and (b>y or b==y and c>z) then
+        D.availableVersion=string.format('%d.%d.%d',a,b,c)
+        D.updateState='available'
+      else D.updateState='current' end
+    end)
+  if not ok then D.updateState='error' D.updateError=tostring(requestError) end
+end
 function script.update(dt)
+  selectCarProfile()
   local gui,sim=ac.getUI(),ac.getSim()
   local rep=replaying(sim)
   if rep and sim.frame~=nil and replayRenderFrame==sim.frame then return end
@@ -3459,6 +3576,7 @@ local function drawMFD(sim,c)
 end
 
 function script.fuelSetup()
+  selectCarProfile()
   local sim=ac.getSim()
   if not planner.visible(sim) or not sim.isInMainMenu then return end
   ui.pushDWriteFont(D.special(T) and (D.font..';Weight=Bold') or bold)
@@ -3471,6 +3589,7 @@ function script.fuelSetup()
 end
 
 function script.drawHUD()
+  selectCarProfile()
   local sim,gui=ac.getSim(),ac.getUI()
   local rep=replaying(sim)
   if not rep then G.replayFirst=nil end
@@ -3517,6 +3636,7 @@ function script.drawHUD()
     if cfg.replayPedals then G.drawReplayPedals(car) end
     if cfg.replayMap then drawMap(sim,car,true) end
     if cfg.replayRelative and #grid>0 and #near>0 then miniGrid(sim,true) end
+    if cfg.replaySession then sessionClock(sim,car,true) end
     -- Replay-only lap counter, centered above the track view.
     local sess=sim.currentSessionIndex>=0 and ac.getSession(sim.currentSessionIndex) or nil
     local lap=max(1,(car.lapCount or 0)+1)
@@ -3568,7 +3688,7 @@ function script.drawHUD()
   end
   if full then standings()
   else
-    if cfg.timing then timing(car,me,#grid) end
+    if cfg.timing then timing(car,me,#grid,sim) end
     local rev=rpmRatio(car)
     if cfg.dash then dashboard(car,rev) end
     if cfg.leds and (editing or car.rpmLimiter>0) then rpmLights(rev) end
@@ -3597,9 +3717,10 @@ end
 local function slider(id,name,lo,hi,pattern,panelID)
   local width=D.width*.52
   ui.setNextItemWidth(width)
-  local value,changed=ui.slider('##slider_'..id,panelID and G.darkness(panelID) or cfg[id],lo,hi,pattern or '%.1f%%')
+  local value,changed=ui.slider('##slider_'..id,panelID and G.darkness(panelID) or cfg[id],lo,hi,'')
+  D.caption(fmt(pattern or '%.1f%%',value))
   ui.sameLine()
-  D.text(name,D.width-width-15)
+  D.text(name,D.width-width-15*D.menuScale)
   if not changed then return end
   if panelID then
     value=limit(floor(value+.5),0,100)
@@ -3617,7 +3738,7 @@ local function profileSelector()
   D.text(T.wheel)
   for i,name in ipairs({T.round,'GT'}) do
     if i==2 then ui.sameLine() end
-    if D.btn('profile'..i,(cfg.gt==(i==2) and '•  ' or '')..name,(D.width-12)/2) then
+    if D.btn('profile'..i,(cfg.gt==(i==2) and '•  ' or '')..name,(D.width-12*D.menuScale)/2) then
       endLook()
       cfg.gt=i==2
       input.cancel()
@@ -3643,13 +3764,13 @@ G.controls={
   {'Header',color(31,48,68,1)}, {'HeaderHovered',color(42,70,99,1)}
 }
 function D.section(en,pl)
-  ui.dummy(vec2(1,7))
+  ui.dummy(vec2(1,7*D.menuScale))
   ui.pushDWriteFont(D.font..';Weight=Bold')
   local title=en
-  ui.dwriteTextAligned(title,D.fit(title,17,D.width),ui.Alignment.Start,ui.Alignment.Center,vec2(D.width,25),false,rgbm(.66,.83,1,1))
+  ui.dwriteTextAligned(title,D.fit(title,17*D.menuScale,D.width),ui.Alignment.Start,ui.Alignment.Center,vec2(D.width,25*D.menuScale),false,rgbm(.66,.83,1,1))
   ui.popDWriteFont()
   ui.separator()
-  ui.dummy(vec2(1,3))
+  ui.dummy(vec2(1,3*D.menuScale))
 end
 function D.languages()
   local w=D.width*.44
@@ -3657,7 +3778,7 @@ function D.languages()
   if ui.beginCombo('##language','',ui.ComboFlags and ui.ComboFlags.HeightLarge or 0) then
     for _,lang in ipairs(L.list) do
       local active=T.code==lang[1]
-      local picked=ui.selectable('##locale_'..lang[1],active,0,vec2(0,22))
+      local picked=ui.selectable('##locale_'..lang[1],active,0,vec2(0,22*D.menuScale))
       D.caption(lang[2],8,5,ui.Alignment.Start)
       if active then ui.setItemDefaultFocus() end
       if picked then
@@ -3671,15 +3792,15 @@ function D.languages()
   D.caption(T.name,7,28,ui.Alignment.Start)
   for i,str in ipairs({T.menu,T.menu..' + MFD + HUD'}) do
     ui.sameLine()
-    if D.btn('scope'..i,(cfg.translateMFD==(i==2) and '•  ' or '')..str,(D.width-w-22)*(i==1 and .39 or .61),24) then
+    if D.btn('scope'..i,(cfg.translateMFD==(i==2) and '•  ' or '')..str,(D.width-w-22*D.menuScale)*(i==1 and .39 or .61),24) then
       cfg.translateMFD=i==2
       useLanguage()
     end
   end
 end
 function D.pair(a,b,c,d,indent)
-  if indent then ui.offsetCursorX(18) end
-  check(a,b,D.width*.51-(indent and 22 or 4))
+  if indent then ui.offsetCursorX(18*D.menuScale) end
+  check(a,b,D.width*.51-(indent and 22 or 4)*D.menuScale)
   ui.sameLine(D.width*.53)
   check(c,d,D.width*.46)
 end
@@ -3700,7 +3821,7 @@ function D.widgets()
   if cfg.timing then
     D.pair('position',T.position..' / '..T.laps,'timer',T.timer,true)
     D.pair('times',T.best..' / '..T.last..' / '..T.pred,'delta',T.delta,true)
-    if cfg.position then ui.offsetCursorX(18) check('pcClock',T.pc,D.width-18) end
+    if cfg.position then ui.offsetCursorX(18*D.menuScale) check('pcClock',T.pc,D.width-18*D.menuScale) end
   end
   ui.separator()
   D.pair('session',T.session,'clock',T.track..'  hh:mm')
@@ -3715,14 +3836,14 @@ function D.widgets()
   D.pair('dash',T.dash,'leds','LED / RPM')
   if cfg.dash then
     D.pair('fuel',T.fuel..' / '..T.burn,'pedals',T.pedals..' (3)',true)
-    ui.offsetCursorX(18) check('aids','TC / ABS / '..T.bias,D.width-18)
+    ui.offsetCursorX(18*D.menuScale) check('aids','TC / ABS / '..T.bias,D.width-18*D.menuScale)
   end
-  if cfg.pedals then ui.offsetCursorX(18) check('flipClutch',T.invert,D.width-18) end
+  if cfg.pedals then ui.offsetCursorX(18*D.menuScale) check('flipClutch',T.invert,D.width-18*D.menuScale) end
   D.section("03  "..T.tyres.." / "..T.brakes)
   check('tyres',D.panel('tyres'))
   if cfg.tyres then
     D.pair('pressure',T.pressure..' (psi)','temps',T.temp..' (°C)',true)
-    if cfg.pressure then ui.offsetCursorX(18) check('psiDelta',T.target..'  (+/− psi)',D.width-18) end
+    if cfg.pressure then ui.offsetCursorX(18*D.menuScale) check('psiDelta',T.target..'  (+/− psi)',D.width-18*D.menuScale) end
   end
   D.section("04  "..T.board.." / "..T.map)
   check('board',T.board)
@@ -3732,9 +3853,9 @@ function D.widgets()
   if cfg.map then check('headingUp',T.heading) end
   if cfg.map and not cfg.headingUp then
     slider('rotation',T.rotate,0,360,'%.0f°')
-    if D.btn('flipMap',T.rotate..'  +180°',(D.width-12)/2,23) then cfg.rotation=(cfg.rotation+180)%360 end
+    if D.btn('flipMap',T.rotate..'  +180°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=(cfg.rotation+180)%360 end
     ui.sameLine()
-    if D.btn('zeroMap',T.reset..'  0°',(D.width-12)/2,23) then cfg.rotation=0 end
+    if D.btn('zeroMap',T.reset..'  0°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=0 end
   end
   D.section("05  "..T.radar.." / MFD")
   check('radar',T.radar)
@@ -3777,6 +3898,8 @@ function D.replay()
     if not cfg.replayMapHeading then slider('replayMapRotation',T.rotate,0,360) end
   end
   D.section("04  "..T.lap.." / "..T.turn)
+  check('replaySession',T.session)
+  if cfg.replaySession then check('replayClock',T.track..'  hh:mm') end
   check('replayLaps',T.laps)
   check('replayTurns',T.turn.." / №")
   ui.separator()
@@ -3823,7 +3946,7 @@ function D.mfd()
   D.text(T.rear)
   for i,name in ipairs({T.off,T.up,T.down}) do
     if i>1 then ui.sameLine() end
-    if D.btn('back'..i,(sharedChoice()==i-1 and '• ' or '')..name,(D.width-22)/3) then
+    if D.btn('back'..i,(sharedChoice()==i-1 and '• ' or '')..name,(D.width-22*D.menuScale)/3) then
       endLook()
       cfg[cfg.gt and 'backGT' or 'backRound']=i-1
     end
@@ -3831,7 +3954,7 @@ function D.mfd()
   D.text(T.sides)
   for i,name in ipairs({T.off,T.normal,T.reverse}) do
     if i>1 then ui.sameLine() end
-    if D.btn('sides'..i,(sideChoice()==i-1 and '• ' or '')..name,(D.width-22)/3) then
+    if D.btn('sides'..i,(sideChoice()==i-1 and '• ' or '')..name,(D.width-22*D.menuScale)/3) then
       endLook()
       cfg[cfg.gt and 'sidesGT' or 'sidesRound']=i-1
     end
@@ -3878,14 +4001,15 @@ function D.layout()
   elseif D.btn('sharedDim',T.reset..'   →   '..T.dim..' HUD',D.width,23) then
     cfg[id..'Dim']=-1
   end
-  if D.btn('resetPanel',T.reset..' · '..D.panel(id),(D.width-12)/2,27) then resetPanel(p) end
+  if D.btn('resetPanel',T.reset..' · '..D.panel(id),(D.width-12*D.menuScale)/2,27) then resetPanel(p) end
   ui.sameLine()
-  if D.btn('resetLayout',T.reset..' · '..T.layout,(D.width-12)/2,27) then
+  if D.btn('resetLayout',T.reset..' · '..T.layout,(D.width-12*D.menuScale)/2,27) then
     for _,panelDef in ipairs(panels) do resetPanel(panelDef) end
     cfg.zoom,cfg.opacity=100,65
   end
 end
 function script.settings()
+  selectCarProfile()
   local styled=ui.StyleColor and ui.pushStyleColor and ui.popStyleColor
   local pushed=0
   if styled then
@@ -3895,16 +4019,38 @@ function script.settings()
     end
   end
   ui.pushDWriteFont(D.font)
-  D.width=limit(ui.availableSpaceX()-4,340,620)
+  D.width=max(1,ui.availableSpaceX()-4)
+  local k=max(.75,min(1.08,.90+(D.width/620-1)*.20))
+  D.menuScale=k
+  ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(4*k,3*k))
+  ui.pushStyleVar(ui.StyleVar.ItemSpacing,vec2(8*k,4*k))
+  ui.pushStyleVar(ui.StyleVar.ItemInnerSpacing,vec2(4*k,4*k))
+  ui.pushStyleVar(ui.StyleVar.GrabMinSize,10*k)
   ui.pushDWriteFont(D.font..';Weight=Bold')
-  if not D.releaseVersion then
-    local ok, raw = pcall(function() return io.load(ac.getFolder(ac.FolderID.Root)..'/apps/lua/MyHud/manifest.ini') end)
-    D.releaseVersion = ok and type(raw)=='string' and raw:match('VERSION%s*=%s*([%d%.]+)') or ''
-  end
-  ui.dwriteTextAligned('MyHud',23,ui.Alignment.Start,ui.Alignment.Center,vec2(D.width-100,34),false,D.white)
+  ui.dwriteTextAligned('MyHud',23*k,ui.Alignment.Start,ui.Alignment.Center,vec2(D.width-100*k,34*k),false,D.white)
   ui.sameLine()
-  ui.dwriteTextAligned(D.releaseVersion~='' and 'v.'..D.releaseVersion or '',14,ui.Alignment.End,ui.Alignment.Center,vec2(92,34),false,rgbm(.7,.7,.7,1))
+  ui.dwriteTextAligned(D.releaseVersion~='' and 'v.'..D.releaseVersion or '',14*k,ui.Alignment.End,ui.Alignment.Center,vec2(92*k,34*k),false,rgbm(.7,.7,.7,1))
   ui.popDWriteFont()
+  local updateWidth=min(D.width,max(220*k,D.width*.26))
+  ui.offsetCursorX(D.width-updateWidth)
+  if D.btn('checkUpdates',D.updateState=='checking' and T.checkingUpdates or T.checkUpdates,updateWidth,24) then D.checkUpdate() end
+  if D.updateState=='available' then
+    ui.offsetCursorX(D.width-updateWidth)
+    if D.btn('downloadUpdate',T.updateAvailable..': v.'..D.availableVersion,updateWidth,24) then
+      if os.openURL then pcall(os.openURL,'https://github.com/xMyKell/MyHud/releases') end
+    end
+  elseif D.updateState=='current' or D.updateState=='error' then
+    local msg=D.updateState=='current' and T.upToDate or T.updateFailed
+    ui.dwriteTextAligned(msg,D.fit(msg,13*k,D.width),ui.Alignment.End,ui.Alignment.Center,vec2(D.width,19*k),false,rgbm(.7,.7,.7,1))
+  end
+  ui.offsetCursorX(D.width-updateWidth)
+  if D.btn('openReleases',T.openReleases,updateWidth,24) then
+    if os.openURL then pcall(os.openURL,'https://github.com/xMyKell/MyHud/releases') end
+  end
+  ui.offsetCursorX(D.width-updateWidth)
+  if D.btn('openOverTake',T.openOverTake,updateWidth,24) then
+    if os.openURL then pcall(os.openURL,'https://www.overtake.gg/downloads/myhud.89809/updates') end
+  end
   check('enabled','HUD',D.width*.32)
   D.languages()
   ui.separator()
@@ -3912,10 +4058,10 @@ function script.settings()
     if i~=1 and i~=5 then ui.sameLine() end
     local current=styled and i==tab
     if current then ui.pushStyleColor(ui.StyleColor.Button,color(25,92,155,1)) end
-    if D.btn('tab'..i,(i==tab and '•  ' or '')..name,(D.width-32)/(i<=4 and 4 or 3),32) then input.cancel() tab=i end
+    if D.btn('tab'..i,(i==tab and '•  ' or '')..name,(D.width-32*D.menuScale)/(i<=4 and 4 or 3),32) then input.cancel() tab=i end
     if current then ui.popStyleColor(1) end
   end
-  ui.dummy(vec2(1,4))
+  ui.dummy(vec2(1,4*D.menuScale))
   if tab==1 then D.widgets()
   elseif tab==2 then D.binds()
   elseif tab==3 then D.layout()
@@ -3924,5 +4070,7 @@ function script.settings()
   elseif tab==6 then D.mapSettings()
   elseif tab==7 then D.replay() end
   ui.popDWriteFont()
+  ui.popStyleVar(4)
+  D.menuScale=1
   if pushed>0 then ui.popStyleColor(pushed) end
 end
