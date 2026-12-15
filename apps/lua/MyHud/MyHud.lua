@@ -4041,6 +4041,7 @@ function script.settings()
     end
   elseif D.updateState=='current' or D.updateState=='error' then
     local msg=D.updateState=='current' and T.upToDate or T.updateFailed
+    if D.updateState=='error' and D.updateError then msg=msg..': '..tostring(D.updateError) end
     ui.dwriteTextAligned(msg,D.fit(msg,13*k,D.width),ui.Alignment.End,ui.Alignment.Center,vec2(D.width,19*k),false,rgbm(.7,.7,.7,1))
   end
   ui.offsetCursorX(D.width-updateWidth)
