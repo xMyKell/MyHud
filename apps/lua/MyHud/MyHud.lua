@@ -22,8 +22,8 @@ local panels = {
   {'turn',false, 50,8, 240,42},
   {'fuelPlan',false, 97,20, 340,152}
 }
-local layout = { replayAutoV14=true,replayTurnSource="AUTO",replayLaps=true,replaySession=true,replayClock=true,replayTurns=true,replayDash=true,replayPedals=true,replayDashPedals=false,replayRelative=true,replayMap=false,replayMapFixed=true,replayMapHeading=false,replayMapRadius=175,replayMapRotation=180,language="en", translateMFD=true, enabled=true, pcClock=true, noFrost=true, zoom=100, hold=false, pedals=true, fuel=true, aids=true,
-  idleFuel=false, sprintTiming=false, delta=true, times=true, position=true, timer=true, temps=false, pressure=true, psiDelta=true, clock=true,
+local layout = { replayAutoV14=true,replayTurnSource="AUTO",replayLaps=true,replaySession=true,replayClock=true,replayTurns=true,replayDash=true,replayPedals=true,replayDashPedals=false,replayRelative=true,replayMap=false,replayMapFixed=true,replayMapHeading=false,replayMapRadius=175,replayMapRotation=180,language="en", translateMFD=true, enabled=true, pcClock=true, noFrost=true, zoom=100, hold=false, boardOpen=false, pedals=true, fuel=true, aids=true,
+  accStyle=false, accTimingStyle=3, classicAccClock=false, idleFuel=false, sprintTiming=false, delta=true, times=true, position=true, timer=true, temps=false, pressure=true, psiDelta=true, clock=true,
   fixedMap=false, headingUp=true, multiColors=true, mapColors="", mapModels="", record=true, radarRed=.8, radarTransparency=96, radarGridOpacity=20, radius=175, rotation=180, opacity=65, tyreFree=false, flipClutch=false,
   gt=false,backGT=0,backRound=0,sidesGT=0,sidesRound=0,
   rel=true, overall=true, electronics=true, pit=true}
@@ -72,13 +72,13 @@ if not cfg.releaseFactory10 then
 end
 -- Per-model HUD settings. Existing storage remains the immutable starting
 -- layout for new models; global controls and language still use that storage.
-local function selectCarProfile() end
+local P={choice=1,name=""}
 do
   local base=cfg
-  local store=ac.storage({carProfilesV102=''})
+  local store=ac.storage({carProfilesV102='',hudDefault18=''})
   local profiles,active={},nil
   local global={highContrast=true,largeMenu=true,language=true,translateMFD=true,gt=true,backGT=true,backRound=true,
-    sidesGT=true,sidesRound=true,hold=true,releaseFactory10=true,enabled=true,
+    sidesGT=true,sidesRound=true,hold=true,boardOpen=true,releaseFactory10=true,enabled=true,
     mapColors=true,mapModels=true,record=true}
   local function perCar(k)
     return layout[k]~=nil and not global[k] and not k:match('^bind%d_')
@@ -86,9 +86,9 @@ do
   local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',c:byte()) end)) end
   local function unhex(s) return (s:gsub('%x%x',function(c) return string.char(tonumber(c,16)) end)) end
   for model,key,value in store.carProfilesV102:gmatch('([^|\n]+)|([^|\n]+)|([^\n]*)') do
-    if perCar(key) then
+    if perCar(key) or key=="userTurbo" or key=="userFFB" then
       local v=unhex(value)
-      local t=type(layout[key])
+      local t=layout[key]==nil and "number" or type(layout[key])
       if t=='boolean' then v=v=='true' elseif t=='number' then v=tonumber(v) end
       if v~=nil then
         profiles[model]=profiles[model] or {}
@@ -103,15 +103,74 @@ do
     end
     store.carProfilesV102=table.concat(lines,'\n')
   end
-  selectCarProfile=function()
+  -- Model keys contain only hex digits. Presets occupy a separate namespace.
+  function P.list()
+    local names={}
+    for id in pairs(profiles) do
+      if id:sub(1,1)=='@' then names[#names+1]=unhex(id:sub(2)) end
+    end
+    table.sort(names)
+    return names
+  end
+  local function snapshot(source)
+    local result={}
+    for key in pairs(layout) do
+      if perCar(key) then
+        local v=source[key]
+        if v==nil then v=base[key] end
+        result[key]=v
+      end
+    end
+    return result
+  end
+  function P.default()
+    if profiles[store.hudDefault18] then return unhex(store.hudDefault18:sub(2)) end
+  end
+  function P.act(action,name)
+    if not active or not name or name=='' then return false end
+    local id='@'..hex(name)
+    if action=='save' then profiles[id]=snapshot(active)
+    elseif not profiles[id] then return false
+    elseif action=='apply' then
+      for k,v in pairs(snapshot(profiles[id])) do active[k]=v end
+    elseif action=='delete' then
+      profiles[id]=nil
+      if store.hudDefault18==id then store.hudDefault18='' end
+    elseif action=='default' then
+      store.hudDefault18=store.hudDefault18==id and '' or id
+      return true
+    else return false end
+    save()
+    return true
+  end
+  function P.adjust(key,setter,value)
+    if not active then return false end
+    if setter(value)==false then return false end
+    active[key]=value
+    save()
+    return true
+  end
+  function P.restore()
+    if not active then return end
+    local c=ac.getCar(0)
+    if not c or not c.physicsAvailable then return end
+    P.restored=true
+    local gain,boost=active.userFFB,active.userTurbo
+    if gain and gain>=0 and gain<=2 and ac.setFFBMultiplier then
+      pcall(ac.setFFBMultiplier,gain)
+    end
+    if boost and boost>=0 and boost<=1 and c.adjustableTurbo and ac.setTurboWastegate then
+      pcall(ac.setTurboWastegate,boost)
+    end
+  end
+  P.select=function()
     if active then return end -- AC loads a new Lua session when changing player car.
     local ok,model=pcall(ac.getCarID,0)
     if not ok or type(model)~='string' or model=='' then return end
     model=hex(model)
     local profile=profiles[model]
     if not profile then
-      profile={}
-      for k in pairs(layout) do if perCar(k) then profile[k]=base[k] end end
+      profile=snapshot(profiles[store.hudDefault18] or base)
       profiles[model]=profile
       save()
     end
@@ -137,50 +196,51 @@ local fields={
   "press","clear","cancel","assigned","used","error","rear","sides","normal","reverse","move","done","blur","scale","reset","race","manual","burn","needed","tank","reserve","lap","live",
   "relative","overall","electronics","pit","engineMap","engineBrake","lights","wipers","indicator","limiter","strategy","refuel","compound","same","wing","repair","body","suspension","engine","grip","air","wind","settings","on","off",
   "heading","gridOpacity","turn","lookLeft","lookRight","totalTime","interval","camera","profile","calculator","vertical","source","official","scroll","multiclassNote","cameraBlocked","sharedCamera","fuelExplain1","fuelExplain2","fuelExplain3","updateAvailable","checkUpdates","checkingUpdates","upToDate","updateFailed","openReleases","openOverTake","idleFuel","preferences","languageName","highContrast","fuelVisibility","gamepad",
+  "presets","saveLayout","saveNew","shortName","duplicateName","erase","replace","applyCar","restoreHUD","defaultHUD","newCars","turboBoost","ffbGain","saved","applied",
 }
 local data={
-  az="az|Azərbaycanca|Menyu|Elementlər|Düymələr|Düzülüş|Yanacaq|Vaxtlar|Mövqe|Dövrələr|Saniyəölçən|Kompüter saatı|Sessiya vaxtı|Tras|Cihazlar|Pedallar|Əyləc balansı|İlişməni tərsinə çevir|Şinlər|Əyləclər|Təzyiq|Temperatur|Hədəf|Qaz|Əyləc|İlişmə|Ən yaxşı|Son|Proqnoz|DÖV.|Yanacaq/dövrə|PİT|Məşq|Təsnifat|Sürətli dövrə|Vaxta qarşı|Drift|Sürətlənmə|Sessiya|Yer|Sürücü|Avtomobil|№|Dövrə vaxtı|Fərq|Bütün tras|Siniflər|Rənglər|Avtomatik|Naməlum|Yumşaq|Orta|Sərt|Yağış|Keçid|Quru|Radar|Sıralama|Qaraltma|Xəritə|Sabit|Məsafə|Döndərmə|Şəffaflıq|Xəbərdarlıq|Təkrar|Yaz|Səhifə|Növbəti səhifə|Əvvəlki səhifə|Gizlət|Yuxarı|Aşağı|Azalt|Artır|Tətbiq et|Göstərmək üçün basılı saxla|Dairəvi|Sükan|Düymə|Əməl|Düyməni basın|Sil|Ləğv et|Təyin edildi|Artıq istifadə olunur|Xəta|Arxaya baxış|Yan görünüş|Normal|Əksinə|Siçanla sürüşdür|Hazır|Bulanıqlıq|Miqyas|Sıfırla|Yarış|Əl ilə|Sərfiyyat|Tələb olunur|Çən|Ehtiyat|Dövrə|Yalnız canlı sessiyada|Fərqlər|Ümumi sıralama|Elektronika|Pit-stop|Mühərrik xəritəsi|Mühərrik əyləci|İşıqlar|Şüşəsilənlər|Dönmə işığı|Pit məhdudlaşdırıcısı|Pit strategiyası|Əlavə yanacaq|Qarışıq|Dəyişmədən|Qanad|Təmir|Kuzov|Asqı|Mühərrik|Yol tutumu|Hava|Külək|Avtomobil ayarları|Açıq|Bağlı|Hərəkət istiqaməti yuxarı|Torun qeyri-şəffaflığı|Döngə|Sol|Sağ|Ümumi vaxt|Ara fərqi|Kamera|Profil|Kalkulyator|Şaquli|Mənbə|Rəsmi|Sürüşdür|Sinif rəngləri yalnız çoxsinifli sessiyalarda işləyir.|Elektronika və pit strategiyasında kamera bloklanır.|Qeyd: MFD və ətrafa baxış üçün eyni düymələrdən istifadə|Yarış (min) × 60 ÷ Təsnifat / Ən yaxşı (s) = Dövrələr|Dövrələr: Yuxarı yuvarlaqlaşdır (+1: Avtomatik / Əl ilə)|Dövrələr × Sərfiyyat (L/Dövrə) = Yanacaq (L) · Yuxarı yuvarlaqlaşdır|Yeniləmə mövcuddur|Yeniləmələri yoxla|Yoxlanılır…|Son versiyadır|Yeniləmə yoxlanmadı|GitHub buraxılışları|OverTake yeniləmələri|Startdan əvvəl boş işləmə|Parametrlər|Dil|Yüksək kontrast|Trasda kalkulyator yalnız sıralama turunda görünür.|Geympad",
-  bs="bs|Bosanski|Meni|Elementi|Prečice|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računara|Vrijeme sesije|Staza|Instrumenti|Pedale|Balans kočnica|Obrni kvačilo|Gume|Kočnice|Pritisak|Temperatura|Cilj|Gas|Kočnica|Kvačilo|Najbolji|Zadnji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Automobil|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prijelazne|Suhe|Radar|Poredak|Zatamnjenje|Mapa|Fiksna|Domet|Rotacija|Prozirnost|Upozorenje|Snimak|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Tipka|Radnja|Pritisni dugme|Obriši|Otkaži|Dodijeljeno|Zauzeto|Greška|Pogled nazad|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Razmjera|Vrati postavke|Utrka|Ručno|Potrošnja|Potrebno|Rezervoar|Rezerva|Krug|Samo tokom vožnje|Razmaci|Ukupni poredak|Elektronika|Ulazak u boks|Mapa motora|Kočenje motorom|Svjetla|Brisači|Žmigavac|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smjesa|Bez promjene|Krilo|Popravka|Karoserija|Ovjes|Motor|Prianjanje|Zrak|Vjetar|Postavke vozila|Uklj.|Isklj.|Smjer vožnje prema gore|Neprozirnost mreže|Zavoj|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Okomito|Izvor|Službeno|Pomicanje|Boje klasa vrijede samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: ista tipka za MFD i pogled oko sebe|Utrka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u leru prije starta|Postavke|Jezik|Visoki kontrast|Tokom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad",
-  ca="ca|Català|Menú|Elements|Tecles|Disposició|Combustible|Temps|Posició|Voltes|Cronòmetre|Rellotge del PC|Temps de sessió|Pista|Indicadors|Pedals|Repartiment de frenada|Inverteix l’embragatge|Pneumàtics|Frens|Pressió|Temperatura|Objectiu|Accelerador|Fre|Embragatge|Millor|Última|Previsió|VLT.|Comb./volta|BOXES|Entrenaments|Classificació|Volta ràpida|Contrarellotge|Derrapatge|Acceleració|Sessió|Pos.|Pilot|Cotxe|Núm.|Temps de volta|Diferència|Circuit sencer|Classes|Colors|Auto|Desconeguda|Tous|Mitjans|Durs|Pluja|Intermedis|Sec|Radar|Classificació|Enfosquiment|Mapa|Fix|Abast|Rotació|Transparència|Avís|Repetició|Enregistra|Pàgina|Pàgina següent|Pàgina anterior|Amaga|Amunt|Avall|Redueix|Augmenta|Aplica|Mantén premut per mostrar|Rodó|Volant|Tecla|Acció|Prem un botó|Esborra|Cancel·la|Assignat|Ja en ús|Error|Mira enrere|Vistes laterals|Normal|Invertit|Arrossega amb el ratolí|Fet|Desenfocament|Escala|Restableix|Cursa|Manual|Consum|Necessari|Dipòsit|Reserva|Volta|Només en directe|Diferències|General|Electrònica|Aturada a boxes|Mapa del motor|Fre motor|Llums|Eixugaparabrises|Intermitent|Limitador de boxes|Estratègia de boxes|Combustible per afegir|Compost|Sense canvis|Aleró|Reparació|Carrosseria|Suspensió|Motor|Adherència|Aire|Vent|Ajustos del cotxe|Sí|No|Sentit de la marxa amunt|Opacitat de la graella|Corba|Esquerra|Dreta|Temps total|Interval|Càmera|Perfil|Calculadora|Vertical|Font|Oficial|Desplaçament|Els colors de classe només s’apliquen en sessions multiclasse.|La vista es bloqueja a Electrònica i Estratègia de boxes.|Nota: els mateixos botons per a l'MFD i per mirar al voltant|Cursa (min) × 60 ÷ Classificació / Millor (s) = Voltes|Voltes: Arrodoneix a l’alça (+1: Auto / Manual)|Voltes × Consum (L/Volta) = Combustible (L) · Arrodoneix a l’alça|Actualització disponible|Cerca actualitzacions|Comprovant…|Versió actual|No s’han pogut cercar actualitzacions|Versions de GitHub|Actualitzacions d’OverTake|Ralentí abans de la sortida|Configuració|Idioma|Contrast alt|A pista, la calculadora només es mostra durant la classificació.|Comandament",
-  cs="cs|Čeština|Menu|Prvky|Zkratky|Rozložení|Palivo|Časy|Pozice|Kola|Stopky|Hodiny PC|Čas relace|Trať|Přístroje|Pedály|Rozložení brzdné síly|Obrátit spojku|Pneumatiky|Brzdy|Tlak|Teplota|Cíl|Plyn|Brzda|Spojka|Nejlepší|Poslední|Odhad|KOLA|Palivo/kolo|BOX|Trénink|Kvalifikace|Rychlé kolo|Časovka|Drift|Sprint|Relace|Poz.|Jezdec|Vůz|Č.|Čas kola|Rozdíl|Celá trať|Třídy|Barvy|Auto|Neznámá|Měkké|Střední|Tvrdé|Do deště|Přechodné|Suché|Radar|Pořadí|Ztmavení|Mapa|Pevná|Dosah|Otočení|Průhlednost|Výstraha|Záznam|Uložit|Strana|Další strana|Předchozí strana|Skrýt|Nahoru|Dolů|Snížit|Zvýšit|Použít|Zobrazit při podržení|Kulatý|Volant|Klávesa|Funkce|Stiskni tlačítko|Smazat|Zrušit|Přiřazeno|Již obsazeno|Chyba|Pohled dozadu|Pohled do stran|Normálně|Obráceně|Přesouvat myší|Hotovo|Rozmazání|Měřítko|Obnovit|Závod|Ručně|Spotřeba|Potřebné palivo|Nádrž|Rezerva|Kolo|Pouze během jízdy|Odstupy|Celkové pořadí|Elektronika|Zastávka v boxech|Mapa motoru|Brzdění motorem|Světla|Stěrače|Směrovka|Omezovač v boxech|Strategie boxů|Doplnit palivo|Směs|Beze změny|Křídlo|Oprava|Karoserie|Zavěšení|Motor|Přilnavost|Vzduch|Vítr|Nastavení vozu|Zap.|Vyp.|Směr jízdy nahoru|Krytí mřížky|Zatáčka|Vlevo|Vpravo|Celkový čas|Odstup|Kamera|Profil|Kalkulačka|Svisle|Zdroj|Oficiální|Posun|Barvy tříd platí pouze v relacích s více třídami.|Pohled je blokován v elektronice a strategii boxů.|Poznámka: stejná tlačítka pro MFD a rozhlížení|Závod (min) × 60 ÷ Kvalifikace / Nejlepší (s) = Kola|Kola: Zaokrouhli nahoru (+1: Auto / Ručně)|Kola × Spotřeba (L/Kolo) = Palivo (L) · Zaokrouhli nahoru|Dostupná aktualizace|Zkontrolovat aktualizace|Kontrola…|Aktuální verze|Kontrola aktualizací selhala|Vydání na GitHubu|Aktualizace na OverTake|Volnoběh před startem|Nastavení|Jazyk|Vysoký kontrast|Za jízdy je kalkulačka vidět pouze v kvalifikaci.|Gamepad",
-  cnr="cnr|Crnogorski|Meni|Elementi|Prečice|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računara|Vrijeme sesije|Staza|Instrumenti|Pedale|Balans kočnica|Obrni kvačilo|Gume|Kočnice|Pritisak|Temperatura|Cilj|Gas|Kočnica|Kvačilo|Najbolji|Posljednji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Auto|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prelazne|Suve|Radar|Plasman|Zatamnjenje|Mapa|Fiksna|Domet|Rotacija|Providnost|Upozorenje|Snimak|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Taster|Radnja|Pritisni dugme|Obriši|Otkaži|Dodijeljeno|Zauzeto|Greška|Pogled nazad|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Razmjera|Vrati postavke|Trka|Ručno|Potrošnja|Potrebno|Rezervoar|Rezerva|Krug|Samo tokom vožnje|Razmaci|Ukupni plasman|Elektronika|Ulazak u boks|Mapa motora|Kočenje motorom|Svjetla|Brisači|Žmigavac|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smješa|Bez promjene|Krilo|Popravka|Karoserija|Vješanje|Motor|Prianjanje|Vazduh|Vjetar|Podešavanja vozila|Uklj.|Isklj.|Smjer vožnje nagore|Neprozirnost mreže|Krivina|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Uspravno|Izvor|Zvanično|Pomjeranje|Boje klasa važe samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: ista tipka za MFD i pogled oko sebe|Trka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u leru prije starta|Podešavanja|Jezik|Visoki kontrast|Tokom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad",
-  da="da|Dansk|Menu|Paneler|Genveje|Layout|Brændstof|Tider|Placering|Omgange|Stopur|PC-ur|Sessionsur|Bane|Instrumenter|Pedaler|Bremsebalance|Vend kobling|Dæk|Bremser|Tryk|Temperatur|Mål|Gas|Bremse|Kobling|Bedste|Seneste|Prognose|OMG.|Brændstof/omg.|PIT|Træning|Kvalifikation|Hurtig omgang|Tidskørsel|Drift|Dragrace|Session|Plac.|Kører|Bil|Nr.|Omgangstid|Forskel|Hele banen|Klasser|Farver|Auto|Ukendt|Bløde|Mellem|Hårde|Regn|Overgang|Tørt|Radar|Stilling|Dæmpning|Kort|Fast|Rækkevidde|Rotation|Gennemsigtighed|Advarsel|Genafspilning|Optag|Side|Næste side|Forrige side|Skjul|Op|Ned|Sænk|Øg|Anvend|Hold nede for at vise|Rundt|Rat|Tast|Handling|Tryk på en knap|Ryd|Annuller|Tildelt|Allerede i brug|Fejl|Se bagud|Sideblik|Normal|Omvendt|Træk med musen|Færdig|Sløring|Skala|Nulstil|Løb|Manuelt|Forbrug|Behov|Tank|Reserve|Omgang|Kun under kørsel|Afstande|Samlet|Elektronik|Pitstop|Motorprogram|Motorbremse|Lys|Viskere|Blinklys|Pitbegrænser|Pitstrategi|Påfyld brændstof|Gummiblanding|Intet skift|Vinge|Reparation|Karrosseri|Affjedring|Motor|Vejgreb|Luft|Vind|Bilindstillinger|Til|Fra|Kørselsretning opad|Gitterets opacitet|Sving|Venstre|Højre|Samlet tid|Interval|Kamera|Profil|Beregner|Lodret|Kilde|Officiel|Rul|Klassefarver gælder kun i sessioner med flere klasser.|Kameraet er låst i Elektronik og Pitstrategi.|Bemærk: samme knapper til MFD og til at se sig omkring|Løb (min) × 60 ÷ Kvalifikation / Bedste (s) = Omgange|Omgange: Rund op (+1: Auto / Manuelt)|Omgange × Forbrug (L/Omgang) = Brændstof (L) · Rund op|Opdatering tilgængelig|Søg efter opdateringer|Søger…|Opdateret|Kunne ikke søge efter opdateringer|GitHub-udgivelser|OverTake-opdateringer|Tomgang før start|Indstillinger|Sprog|Høj kontrast|Under kørsel vises beregneren kun i kvalifikationen.|Gamepad",
-  de="de|Deutsch|Menü|Elemente|Belegung|Layout|Kraftstoff|Zeiten|Position|Runden|Stoppuhr|PC-Uhr|Sitzungszeit|Strecke|Instrumente|Pedale|Bremsbalance|Kupplung umkehren|Reifen|Bremsen|Druck|Temperatur|Sollwert|Gas|Bremse|Kupplung|Beste|Letzte|Prognose|RD.|Sprit/Runde|BOX|Training|Qualifikation|Schnelle Runde|Zeitfahren|Drift|Sprint|Sitzung|Pos.|Fahrer|Fahrzeug|Nr.|Rundenzeit|Delta|Ganze Strecke|Klassen|Farben|Auto|Unbekannt|Weich|Mittel|Hart|Regen|Intermediates|Trocken|Radar|Rangliste|Abdunklung|Karte|Fixiert|Reichweite|Drehung|Transparenz|Warnung|Wiederholung|Aufzeichnen|Seite|Nächste Seite|Vorherige Seite|Ausblenden|Hoch|Runter|Verringern|Erhöhen|Übernehmen|Zum Anzeigen halten|Rund|Lenkrad|Taste|Aktion|Taste drücken|Löschen|Abbrechen|Zugewiesen|Schon belegt|Fehler|Rückblick|Seitenblick|Normal|Umgekehrt|Mit der Maus ziehen|Fertig|Unschärfe|Skalierung|Zurücksetzen|Rennen|Manuell|Verbrauch|Bedarf|Tank|Reserve|Runde|Nur im Livebetrieb|Abstände|Gesamtwertung|Elektronik|Boxenstopp|Motorkennfeld|Motorbremse|Licht|Scheibenwischer|Blinker|Boxenbegrenzer|Boxenstrategie|Nachtanken|Mischung|Kein Wechsel|Flügel|Reparatur|Karosserie|Aufhängung|Motor|Haftung|Luft|Wind|Fahrzeugeinstellungen|Ein|Aus|Fahrtrichtung oben|Gitterdeckkraft|Kurve|Links|Rechts|Gesamtzeit|Abstand|Kamera|Profil|Rechner|Vertikal|Quelle|Offiziell|Scrollen|Klassenfarben gelten nur in Multiclass-Sitzungen.|Die Blicksteuerung ist in Elektronik und Boxenstrategie gesperrt.|Hinweis: dieselben Tasten für MFD und Umschauen|Rennen (min) × 60 ÷ Qualifikation / Beste (s) = Runden|Runden: Aufrunden (+1: Auto / Manuell)|Runden × Verbrauch (L/Runde) = Kraftstoff (L) · Aufrunden|Update verfügbar|Nach Updates suchen|Suche läuft…|Auf dem neuesten Stand|Updatesuche fehlgeschlagen|GitHub-Releases öffnen|OverTake-Updates öffnen|Leerlauf vor dem Start|Einstellungen|Sprache|Hoher Kontrast|Während der Fahrt ist der Rechner nur im Qualifying sichtbar.|Gamepad",
-  et="et|Eesti|Menüü|Vidinad|Klahvid|Paigutus|Kütus|Ajad|Koht|Ringid|Stopper|Arvuti kell|Sessiooni aeg|Rada|Näidikud|Pedaalid|Piduritasakaal|Pööra sidur ümber|Rehvid|Pidurid|Rõhk|Temperatuur|Siht|Gaas|Pidur|Sidur|Parim|Viimane|Prognoos|RING|Kütus/ring|BOKS|Treening|Kvalifikatsioon|Kiire ring|Ajasõit|Drift|Kiirendus|Sessioon|Koht|Sõitja|Auto|Nr|Ringiaeg|Vahe|Kogu rada|Klassid|Värvid|Auto|Teadmata|Pehmed|Keskmised|Kõvad|Vihm|Vahepealsed|Kuiv|Radar|Edetabel|Tumendus|Kaart|Fikseeritud|Ulatus|Pööramine|Läbipaistvus|Hoiatus|Kordus|Salvesta|Leht|Järgmine leht|Eelmine leht|Peida|Üles|Alla|Vähenda|Suurenda|Rakenda|Hoidke kuvamiseks all|Ümmargune|Rool|Klahv|Tegevus|Vajuta nuppu|Kustuta|Loobu|Määratud|Juba kasutusel|Viga|Vaade taha|Külgvaated|Tavaline|Vastupidi|Lohista hiirega|Valmis|Hägusus|Mõõtkava|Lähtesta|Võistlus|Käsitsi|Kütusekulu|Vaja|Paak|Varu|Ring|Ainult sõidu ajal|Vahed|Üldarvestus|Elektroonika|Boksipeatus|Mootori kaart|Mootoripidur|Tuled|Kojamehed|Suunatuli|Boksipiiraja|Boksistrateegia|Lisa kütust|Rehvisegu|Ei vaheta|Tiib|Remont|Kere|Vedrustus|Mootor|Pidamine|Õhk|Tuul|Auto seaded|Sees|Väljas|Sõidusuund üles|Ruudustiku läbipaistmatus|Kurv|Vasak|Parem|Koguaeg|Vahe|Kaamera|Profiil|Kalkulaator|Vertikaalne|Allikas|Ametlik|Kerimine|Klassivärvid kehtivad ainult mitme klassiga sessioonides.|Vaate juhtimine on elektroonika ja boksistrateegia lehel blokeeritud.|Märkus: samad nupud MFD jaoks ja ringivaatamiseks|Võistlus (min) × 60 ÷ Kvalifikatsioon / Parim (s) = Ringid|Ringid: Ümarda üles (+1: Auto / Käsitsi)|Ringid × Kütusekulu (L/Ring) = Kütus (L) · Ümarda üles|Uuendus saadaval|Otsi uuendusi|Kontrollimine…|Uusim versioon|Uuenduste kontroll nurjus|GitHubi väljalasked|OverTake’i uuendused|Tühikäik enne starti|Seaded|Keel|Suur kontrastsus|Sõidu ajal on kalkulaator nähtav ainult kvalifikatsioonis.|Gamepad",
-  en="en|English|Menu|Widgets|Bindings|Layout|Fuel|Timing|Position|Laps|Stopwatch|PC clock|Session clock|Track|Gauges|Pedals|Brake bias|Invert clutch|Tyres|Brakes|Pressure|Temperature|Target|Throttle|Brake|Clutch|BEST|LAST|PRED|LAPS|Fuel/Lap|PIT|PRACTICE|QUALIFYING|HOTLAP|TIME ATTACK|DRIFT|DRAG|SESSION|POS.|DRIVER NAME|CAR|NO.|LAP TIME|Delta|Full track|Classes|Colours|Auto|Unknown|Soft|Medium|Hard|Wet|Intermediate|Dry|Radar|Standings|Dimming|Map|Fixed|Range|Rotation|Transparency|Warning|Replay|Record|Page|Next page|Previous page|Hide|Up|Down|Decrease|Increase|Apply|Hold to show|Round|Wheel|Key|Action|Press a button|Clear|Cancel|Assigned|Already used|Error|Look back|Side views|Normal|Reversed|Drag with mouse|Done|Blur|Scale|Reset|Race|Manual|Consumption|Required|Tank|Reserve|Lap|Live session only|Relative|Overall|Car electronics|Pit stop|Engine map|Engine brake|Lights|Wipers|Indicator|Pit limiter|Pit strategy|Fuel to add|Compound|No change|Wing|Repair|Bodywork|Suspension|Engine|Grip|Air|Wind|Car settings|ON|OFF|Direction of travel up|Grid opacity|Turn|Left|Right|Total time|Interval|Camera|Profile|Calculator|Vertical|Source|Official|Scroll|Map class colours only apply in multiclass sessions.|Looking around is blocked in Electronics and Pit Strategy.|Shared MFD and camera buttons|Race duration ÷ fastest qualifying lap (same time units).|Round laps up (+1 lap if enabled).|Laps × fuel per lap; round litres up.|Update available|Check for updates|Checking…|Up to date|Could not check for updates|Open GitHub Releases|Open OverTake Updates|Idling before the start|Settings|Language|High contrast|While driving, the calculator is visible only during qualifying.|Gamepad",
-  es="es|Español|Menú|Elementos|Teclas|Diseño|Combustible|Tiempos|Posición|Vueltas|Cronómetro|Reloj del PC|Tiempo de sesión|Pista|Indicadores|Pedales|Reparto de frenada|Invertir embrague|Neumáticos|Frenos|Presión|Temperatura|Objetivo|Acelerador|Freno|Embrague|Mejor|Última|Previsión|VTS|Comb./vuelta|BOXES|Práctica|Clasificación|Vuelta rápida|Contrarreloj|Derrape|Aceleración|Sesión|Pos.|Piloto|Coche|N.º|Tiempo de vuelta|Diferencia|Circuito completo|Clases|Colores|Auto|Desconocida|Blandos|Medios|Duros|Lluvia|Intermedios|Seco|Radar|Clasificación|Oscurecimiento|Mapa|Fijo|Alcance|Rotación|Transparencia|Alerta|Repetición|Grabar|Página|Página siguiente|Página anterior|Ocultar|Arriba|Abajo|Reducir|Aumentar|Aplicar|Mantener para mostrar|Redondo|Volante|Tecla|Acción|Pulsa un botón|Borrar|Cancelar|Asignado|Ya en uso|Error|Mirar atrás|Vistas laterales|Normal|Invertido|Arrastrar con el ratón|Listo|Desenfoque|Escala|Restablecer|Carrera|Manual|Consumo|Necesario|Depósito|Reserva|Vuelta|Solo en directo|Diferencias|General|Electrónica|Parada en boxes|Mapa motor|Freno motor|Luces|Limpiaparabrisas|Intermitente|Limitador de boxes|Estrategia de boxes|Combustible a añadir|Compuesto|Sin cambio|Alerón|Reparación|Carrocería|Suspensión|Motor|Agarre|Aire|Viento|Ajustes del coche|Sí|No|Sentido de marcha arriba|Opacidad de la cuadrícula|Curva|Izquierda|Derecha|Tiempo total|Intervalo|Cámara|Perfil|Calculadora|Vertical|Fuente|Oficial|Desplazar|Los colores de clase solo se aplican en sesiones multiclase.|La vista se bloquea en Electrónica y Estrategia de boxes.|Nota: los mismos botones para el MFD y para mirar alrededor|Carrera (min) × 60 ÷ Clasificación / Mejor (s) = Vueltas|Vueltas: Redondear hacia arriba (+1: Auto / Manual)|Vueltas × Consumo (L/Vuelta) = Combustible (L) · Redondear hacia arriba|Actualización disponible|Buscar actualizaciones|Comprobando…|Versión actualizada|No se pudieron buscar actualizaciones|Versiones de GitHub|Actualizaciones de OverTake|Ralentí antes de la salida|Ajustes|Idioma|Alto contraste|En pista, la calculadora solo se muestra durante la clasificación.|Mando",
-  fr="fr|Français|Menu|Éléments|Touches|Disposition|Carburant|Chronos|Position|Tours|Chronomètre|Horloge du PC|Temps de session|Piste|Compteurs|Pédales|Répartition de freinage|Inverser l’embrayage|Pneus|Freins|Pression|Température|Cible|Accélérateur|Frein|Embrayage|Meilleur|Dernier|Prévision|TRS|Carb./tour|STANDS|Essais|Qualifications|Tour rapide|Contre-la-montre|Drift|Accélération|Session|Pos.|Pilote|Voiture|N°|Temps au tour|Écart|Circuit entier|Catégories|Couleurs|Auto|Inconnue|Tendres|Médiums|Durs|Pluie|Intermédiaires|Sec|Radar|Classement|Assombrissement|Carte|Fixe|Portée|Rotation|Transparence|Alerte|Rediffusion|Enregistrer|Page|Page suivante|Page précédente|Masquer|Haut|Bas|Diminuer|Augmenter|Appliquer|Maintenir pour afficher|Rond|Volant|Touche|Action|Appuyez sur une touche|Effacer|Annuler|Attribué|Déjà utilisé|Erreur|Vue arrière|Vues latérales|Normal|Inversé|Déplacer à la souris|Terminé|Flou|Échelle|Réinitialiser|Course|Manuel|Consommation|Besoin|Réservoir|Réserve|Tour|En direct uniquement|Écarts|Général|Électronique|Arrêt aux stands|Cartographie moteur|Frein moteur|Feux|Essuie-glaces|Clignotant|Limiteur des stands|Stratégie d’arrêt|Carburant à ajouter|Gomme|Sans changement|Aileron|Réparation|Carrosserie|Suspension|Moteur|Adhérence|Air|Vent|Réglages de la voiture|Activé|Désactivé|Sens de marche en haut|Opacité de la grille|Virage|Gauche|Droite|Temps total|Intervalle|Caméra|Profil|Calculateur|Vertical|Source|Officiel|Défilement|Les couleurs de classe ne s’appliquent qu’aux sessions multiclasses.| Le regard est bloqué dans Électronique et Stratégie des stands.|Remarque : mêmes boutons pour le MFD et pour regarder autour|Course (min) × 60 ÷ Qualifications / Meilleur (s) = Tours|Tours: Arrondir au supérieur (+1: Auto / Manuel)|Tours × Consommation (L/Tour) = Carburant (L) · Arrondir au supérieur|Mise à jour disponible|Rechercher des mises à jour|Vérification…|À jour|Échec de la recherche de mises à jour|Versions GitHub|Mises à jour OverTake|Ralenti avant le départ|Réglages|Langue|Contraste élevé|En piste, la calculatrice ne s’affiche que pendant les qualifications.|Manette",
-  ga="ga|Gaeilge|Roghchlár|Giuirléidí|Eochracha|Leagan amach|Breosla|Amanna|Suíomh|Ciorcaid|Staduaireadóir|Clog an ríomhaire|Clog an tseisiúin|Rian|Méadair|Troitheáin|Cothromaíocht coscán|Inbhéartaigh an chrág|Boinn|Coscáin|Brú|Teocht|Sprioc|Luasaire|Coscán|Crág|Is fearr|Deireanach|Meastachán|CIR.|Breosla/ciorcad|CLAIS|Cleachtadh|Cáiliú|Ciorcad tapa|Triail ama|Sleamhnú|Luasghéarú|Seisiún|Áit|Tiománaí|Carr|Uimh.|Am ciorcaid|Difríocht|An rian iomlán|Ranganna|Dathanna|Uathoibríoch|Anaithnid|Boga|Meánacha|Crua|Fliucha|Idirmheánacha|Tirime|Radar|Tábla|Dorchaigh|Léarscáil|Seasta|Raon|Rothlú|Trédhearcacht|Rabhadh|Athchraoladh|Taifead|Leathanach|An chéad leathanach eile|An leathanach roimhe|Folaigh|Suas|Síos|Laghdaigh|Méadaigh|Cuir i bhfeidhm|Coinnigh síos lena thaispeáint|Cruinn|Roth stiúrtha|Eochair|Gníomh|Brúigh cnaipe|Glan|Cealaigh|Sannta|In úsáid|Earráid|Féach siar|Radhairc taoibh|Gnáth|Droim ar ais|Tarraing leis an luch|Déanta|Doiléireacht|Scála|Athshocraigh|Rás|De láimh|Ídiú|Riachtanach|Umar|Cúlchiste|Ciorcad|Le linn seisiúin bheo amháin|Bearnaí|Rangú iomlán|Leictreonaic|Stad sna claiseanna|Mapa innill|Coscán innill|Soilse|Cuimilteoirí|Táscaire|Teorantóir luais|Straitéis stadanna|Breosla le cur leis|Comhdhúil|Gan athrú|Sciathán|Deisiú|Cabhalra|Crochadh|Inneall|Greim|Aer|Gaoth|Socruithe an chairr|Ann|As|Treo tiomána suas|Teimhneacht na greille|Casadh|Clé|Deas|Am iomlán|Eatramh|Ceamara|Próifíl|Áireamhán|Ingearach|Foinse|Oifigiúil|Scrollú|Ní bhaineann dathanna aicme ach le seisiúin ilaicme.|Cuirtear bac ar an amharc sa leictreonaic agus sa straitéis pit.|Nóta: na cnaipí céanna don MFD agus chun breathnú timpeall|Rás (min) × 60 ÷ Cáiliú / Is fearr (s) = Ciorcaid|Ciorcaid: Slánaigh suas (+1: Uathoibríoch / De láimh)|Ciorcaid × Ídiú (L/Ciorcad) = Breosla (L) · Slánaigh suas|Nuashonrú ar fáil|Seiceáil nuashonruithe|Ag seiceáil…|Cothrom le dáta|Theip ar sheiceáil nuashonruithe|Eisiúintí GitHub|Nuashonruithe OverTake|Réchasta roimh an tús|Socruithe|Teanga|Ardchodarsnacht|Ní fheictear an t-áireamhán ar an mbóthar ach le linn na cáilíochta.|Rialtán",
-  hr="hr|Hrvatski|Izbornik|Elementi|Prečaci|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računala|Vrijeme sesije|Staza|Instrumenti|Papučice|Raspodjela kočenja|Obrni spojku|Gume|Kočnice|Tlak|Temperatura|Cilj|Gas|Kočnica|Spojka|Najbolji|Zadnji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Automobil|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prijelazne|Suhe|Radar|Poredak|Zatamnjenje|Karta|Fiksna|Domet|Rotacija|Prozirnost|Upozorenje|Snimka|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Tipka|Radnja|Pritisni tipku|Obriši|Odustani|Dodijeljeno|Zauzeto|Pogreška|Pogled unatrag|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Mjerilo|Vrati zadano|Utrka|Ručno|Potrošnja|Potrebno|Spremnik|Rezerva|Krug|Samo tijekom vožnje|Razmaci|Ukupni poredak|Elektronika|Zaustavljanje u boksu|Mapa motora|Kočenje motorom|Svjetla|Brisači|Pokazivač smjera|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smjesa|Bez promjene|Krilo|Popravak|Karoserija|Ovjes|Motor|Prianjanje|Zrak|Vjetar|Postavke vozila|Uklj.|Isklj.|Smjer vožnje prema gore|Neprozirnost mreže|Zavoj|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Okomito|Izvor|Službeno|Pomicanje|Boje klasa vrijede samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: iste tipke za MFD i pogled oko sebe|Utrka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera ažuriranja nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u praznom hodu prije starta|Postavke|Jezik|Visoki kontrast|Tijekom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad",
-  is="is|Íslenska|Valmynd|Einingar|Flýtilyklar|Uppsetning|Eldsneyti|Tímar|Sæti|Hringir|Skeiðklukka|Tölvuklukka|Tími lotu|Braut|Mælar|Fótstig|Bremsudreifing|Snúa kúplingu við|Dekk|Bremsur|Þrýstingur|Hitastig|Markgildi|Gjöf|Bremsa|Kúpling|Besti|Síðasti|Áætlun|HR.|Eldsneyti/hr.|HLÉ|Æfing|Tímataka|Hraðhringur|Tímaáskorun|Drift|Spyrna|Lota|Sæti|Ökumaður|Bíll|Nr.|Hringtími|Munur|Öll brautin|Flokkar|Litir|Sjálfvirkt|Óþekktur|Mjúk|Miðlungs|Hörð|Regn|Millidekk|Þurrt|Ratsjá|Staða|Dekking|Kort|Fast|Drægni|Snúningur|Gagnsæi|Viðvörun|Endursýning|Taka upp|Síða|Næsta síða|Fyrri síða|Fela|Upp|Niður|Minnka|Auka|Virkja|Halda inni til að sýna|Hringlaga|Stýri|Lykill|Aðgerð|Ýttu á hnapp|Hreinsa|Hætta við|Úthlutað|Þegar í notkun|Villa|Horfa aftur|Hliðarsýn|Venjulegt|Öfugt|Draga með mús|Lokið|Móða|Kvarði|Endurstilla|Keppni|Handvirkt|Eyðsla|Þörf|Tankur|Forði|Hringur|Aðeins í akstri|Bil|Heildarstaða|Rafeindabúnaður|Þjónustustopp|Vélarstilling|Vélarbremsa|Ljós|Rúðuþurrkur|Stefnuljós|Hraðatakmarkari|Þjónustuáætlun|Bæta við eldsneyti|Gúmmíblanda|Óbreytt|Vængur|Viðgerð|Yfirbygging|Fjöðrun|Vél|Grip|Loft|Vindur|Stillingar bíls|Á|Af|Akstursstefna upp|Þekja hnitanets|Beygja|Vinstri|Hægri|Heildartími|Bil|Myndavél|Prófíll|Reiknivél|Lóðrétt|Heimild|Opinbert|Fletting|Litir flokka gilda aðeins í lotum með mörgum flokkum.|Útsýnisstýring er læst í rafeindastýringu og pit-áætlun.|Athugið: sömu hnappar fyrir MFD og til að líta í kringum sig|Keppni (min) × 60 ÷ Tímataka / Besti (s) = Hringir|Hringir: Námunda upp (+1: Sjálfvirkt / Handvirkt)|Hringir × Eyðsla (L/Hringur) = Eldsneyti (L) · Námunda upp|Uppfærsla í boði|Leita að uppfærslum|Athuga…|Nýjasta útgáfa|Ekki tókst að leita að uppfærslum|GitHub útgáfur|OverTake uppfærslur|Lausagangur fyrir ræsingu|Stillingar|Tungumál|Mikil birtuskil|Í akstri sést reiknivélin aðeins í tímatöku.|Stýripinni",
-  it="it|Italiano|Menu|Elementi|Comandi|Layout|Carburante|Tempi|Posizione|Giri|Cronometro|Orologio del PC|Tempo sessione|Pista|Strumenti|Pedali|Ripartizione frenata|Inverti frizione|Pneumatici|Freni|Pressione|Temperatura|Obiettivo|Acceleratore|Freno|Frizione|Migliore|Ultimo|Stima|GIRI|Carb./giro|BOX|Prove libere|Qualifiche|Giro veloce|Contro il tempo|Drift|Accelerazione|Sessione|Pos.|Pilota|Auto|N.|Tempo sul giro|Distacco|Intero circuito|Classi|Colori|Auto|Sconosciuta|Morbide|Medie|Dure|Pioggia|Intermedie|Asciutto|Radar|Classifica|Oscuramento|Mappa|Fissa|Raggio|Rotazione|Trasparenza|Avviso|Replay|Registra|Pagina|Pagina seguente|Pagina precedente|Nascondi|Su|Giù|Riduci|Aumenta|Applica|Tieni premuto per mostrare|Rotondo|Volante|Tasto|Azione|Premi un pulsante|Cancella|Annulla|Assegnato|Già in uso|Errore|Vista posteriore|Viste laterali|Normale|Invertito|Trascina con il mouse|Fine|Sfocatura|Scala|Ripristina|Gara|Manuale|Consumo|Necessario|Serbatoio|Riserva|Giro|Solo in diretta|Distacchi|Generale|Elettronica|Sosta ai box|Mappa motore|Freno motore|Luci|Tergicristalli|Freccia|Limitatore box|Strategia box|Carburante da aggiungere|Mescola|Nessun cambio|Alettone|Riparazione|Carrozzeria|Sospensioni|Motore|Aderenza|Aria|Vento|Impostazioni auto|Sì|No|Senso di marcia in alto|Opacità griglia|Curva|Sinistra|Destra|Tempo totale|Intervallo|Telecamera|Profilo|Calcolatore|Verticale|Fonte|Ufficiale|Scorrimento|I colori delle classi valgono solo nelle sessioni multiclasse.|Lo sguardo è bloccato in Elettronica e Strategia box.|Nota: stessi pulsanti per l'MFD e per guardarsi intorno|Gara (min) × 60 ÷ Qualifiche / Migliore (s) = Giri|Giri: Arrotonda per eccesso (+1: Auto / Manuale)|Giri × Consumo (L/Giro) = Carburante (L) · Arrotonda per eccesso|Aggiornamento disponibile|Cerca aggiornamenti|Verifica…|Versione aggiornata|Impossibile cercare aggiornamenti|Versioni GitHub|Aggiornamenti OverTake|Motore al minimo prima del via|Impostazioni|Lingua|Contrasto elevato|In pista, il calcolatore è visibile solo durante le qualifiche.|Gamepad",
-  la="la|Latina|Index|Partes|Claves|Ordo|Cibus|Tempora|Locus|Circuitus|Chronometrum|Hora computatri|Tempus sessionis|Pista|Instrumenta|Pedalia|Ratio frenorum|Inverti copulam|Pneumatica|Frena|Pressio|Temperatura|Finis|Accelerator|Frenum|Copula|Optimus|Ultimus|Aestimatio|CIRC.|Cibus/circ.|STATIO|Exercitatio|Probatio|Circuitus celer|Contra tempus|Lapsus|Acceleratio|Sessio|Loc.|Auriga|Vehiculum|N.|Tempus circuitus|Differentia|Pista tota|Classes|Colores|Automatice|Ignota|Mollia|Media|Dura|Pluvia|Intermedia|Sicca|Radar|Tabula|Obscuratio|Tabula viae|Fixa|Spatium|Rotatio|Perluciditas|Monitum|Repetitio|Registra|Pagina|Pagina sequens|Pagina prior|Cela|Sursum|Deorsum|Minue|Auge|Adhibe|Tene ut videas|Rotundum|Gubernaculum|Clavis|Actio|Preme clavem|Dele|Revoca|Assignatum|Iam in usu|Error|Respice|Ad latera|Solito more|Inverse|Trahe mure|Factum|Caligo|Scala|Restitue|Cursus|Manu|Consumptio|Necesse est|Receptaculum|Subsidiarium|Circuitus|Solum in cursu|Intervalla|Ordo universus|Electronica|Statio|Tabula machinae|Frenum machinae|Lumina|Tersoria|Index|Limes velocitatis|Consilium stationis|Cibus addendus|Mixtura|Sine mutatione|Ala|Reparatio|Corpus|Suspensio|Machina|Adhaesio|Aer|Ventus|Optiones vehiculi|Ita|Non|Directio sursum|Opacitas retis|Flexus|Sinistra|Dextra|Tempus totum|Intervallum|Camera|Profilum|Calculator|Verticalis|Fons|Publicus|Volutatio|Colores classium tantum in sessionibus plurium classium valent.|Aspectus in electronicis et consilio pit impeditur.|Nota: eaedem claves pro MFD et ad circumspiciendum|Cursus (min) × 60 ÷ Probatio / Optimus (s) = Circuitus|Circuitus: Rotunda sursum (+1: Automatice / Manu)|Circuitus × Consumptio (L/Circuitus) = Cibus (L) · Rotunda sursum|Renovatio praesto|Renovationes quaere|Quaeritur…|Editio recentissima|Renovationes inspici non potuerunt|Editiones GitHub|Renovationes OverTake|Motor otiosus ante initium|Optiones|Lingua|Discrimen luminis auctum|In cursu calculator tantum in probatione temporum apparet.|Gamepad",
-  lv="lv|Latviešu|Izvēlne|Logrīki|Taustiņi|Izkārtojums|Degviela|Laiki|Pozīcija|Apļi|Hronometrs|Datora pulkstenis|Sesijas laiks|Trase|Mērinstrumenti|Pedāļi|Bremžu balanss|Apvērst sajūgu|Riepas|Bremzes|Spiediens|Temperatūra|Mērķis|Gāze|Bremze|Sajūgs|Labākais|Pēdējais|Prognoze|APĻI|Degviela/aplis|BOKSI|Treniņš|Kvalifikācija|Ātrais aplis|Uz laiku|Drifts|Dragreiss|Sesija|Poz.|Braucējs|Auto|Nr.|Apļa laiks|Starpība|Visa trase|Klases|Krāsas|Auto|Nezināma|Mīkstas|Vidējas|Cietas|Lietus|Pārejas|Sausas|Radars|Kopvērtējums|Aptumšojums|Karte|Fiksēta|Diapazons|Pagrieziens|Caurspīdīgums|Brīdinājums|Atkārtojums|Ierakstīt|Lapa|Nākamā lapa|Iepriekšējā lapa|Slēpt|Augšup|Lejup|Samazināt|Palielināt|Lietot|Turēt nospiestu, lai rādītu|Apaļa|Stūre|Taustiņš|Darbība|Nospiediet pogu|Dzēst|Atcelt|Piešķirts|Jau aizņemts|Kļūda|Skats atpakaļ|Sānskati|Parasti|Pretēji|Vilkt ar peli|Gatavs|Izplūdums|Mērogs|Atiestatīt|Sacīkstes|Manuāli|Patēriņš|Nepieciešams|Bāka|Rezerve|Aplis|Tikai brauciena laikā|Atstarpes|Kopvērtējums|Elektronika|Pitstops|Dzinēja karte|Dzinēja bremze|Gaismas|Stikla tīrītāji|Pagrieziena signāls|Boksu ierobežotājs|Boksu stratēģija|Papildināt degvielu|Sastāvs|Bez maiņas|Spārns|Remonts|Virsbūve|Piekare|Dzinējs|Saķere|Gaiss|Vējš|Auto iestatījumi|Iesl.|Izsl.|Braukšanas virziens uz augšu|Režģa necaurredzamība|Pagrieziens|Pa kreisi|Pa labi|Kopējais laiks|Atstarpe|Kamera|Profils|Kalkulators|Vertikāli|Avots|Oficiāls|Ritināšana|Klašu krāsas darbojas tikai vairāku klašu sesijās.|Skata vadība ir bloķēta elektronikas un boksu stratēģijas sadaļās.|Piezīme: tās pašas pogas MFD un apskatei apkārt|Sacīkstes (min) × 60 ÷ Kvalifikācija / Labākais (s) = Apļi|Apļi: Noapaļo uz augšu (+1: Auto / Manuāli)|Apļi × Patēriņš (L/Aplis) = Degviela (L) · Noapaļo uz augšu|Pieejams atjauninājums|Pārbaudīt atjauninājumus|Pārbauda…|Jaunākā versija|Neizdevās pārbaudīt atjauninājumus|GitHub laidieni|OverTake atjauninājumi|Tukšgaita pirms starta|Iestatījumi|Valoda|Augsts kontrasts|Braucot kalkulators ir redzams tikai kvalifikācijā.|Spēļu pults",
-  lb="lb|Lëtzebuergesch|Menü|Elementer|Tasten|Opdeelung|Bensin|Zäiten|Positioun|Ronnen|Stoppauer|PC-Auer|Sessiounszäit|Streck|Instrumenter|Pedallen|Bremsbalance|Kupplung ëmdréinen|Pneuen|Bremsen|Drock|Temperatur|Zil|Gas|Brems|Kupplung|Bescht|Lescht|Prognos|RONN|Bensin/Ronn|BOX|Training|Qualifikatioun|Séier Ronn|Zäitfueren|Drift|Sprint|Sessioun|Pos.|Chauffer|Auto|Nr.|Ronnenzäit|Ënnerscheed|Ganz Streck|Klassen|Faarwen|Auto|Onbekannt|Mëll|Mëttel|Haart|Reen|Iwwergang|Dréchen|Radar|Klassement|Verdäischterung|Kaart|Fix|Reechwäit|Dréiung|Transparenz|Warnung|Widderhuelung|Ophuelen|Säit|Nächst Säit|Säit virdrun|Verstoppen|Erop|Erof|Erofsetzen|Erhéijen|Uwenden|Gedréckt hale fir ze weisen|Ronn|Steierrad|Tast|Aktioun|Dréck eng Tast|Läschen|Ofbriechen|Zougewisen|Scho besat|Feeler|No hanne kucken|Säitebléck|Normal|Ëmgedréint|Mat der Maus zéien|Fäerdeg|Onschäerft|Skala|Zerécksetzen|Course|Manuell|Verbrauch|Néideg|Tank|Reserv|Ronn|Nëmme wärend der Faart|Ofstänn|Gesamtklassement|Elektronik|Boxestopp|Motorkaart|Motorbrems|Luuchten|Scheiwewëscher|Blinker|Boxelimitt|Boxestrategie|Notanken|Mëschung|Kee Wiessel|Flillek|Reparatur|Karosserie|Ophänkung|Motor|Grëff|Loft|Wand|Autoastellungen|Un|Aus|Fuerrichtung no uewen|Deckkraaft vum Gitter|Kéier|Lénks|Riets|Gesamtzäit|Ofstand|Kamera|Profil|Rechner|Vertikal|Quell|Offiziell|Scrollen|Klassefaarwe gëllen nëmme bei Sessioune mat méi Klassen.|D’Blécksteierung ass an Elektronik a Boxestrategie gespaart.|Hiweis: déiselwecht Tasten fir MFD an ëmkucken|Course (min) × 60 ÷ Qualifikatioun / Bescht (s) = Ronnen|Ronnen: Opronnen (+1: Auto / Manuell)|Ronnen × Verbrauch (L/Ronn) = Bensin (L) · Opronnen|Update verfügbar|No Updates sichen|Iwwerpréiwung…|Aktuell Versioun|Updatesich feelgeschloen|GitHub-Versiounen|OverTake-Updates|Leerlaf virum Start|Astellungen|Sprooch|Héije Kontrast|Beim Fueren ass de Rechner nëmmen an der Qualifikatioun ze gesinn.|Gamepad",
-  lt="lt|Lietuvių|Meniu|Valdikliai|Klavišai|Išdėstymas|Degalai|Laikai|Pozicija|Ratai|Chronometras|Kompiuterio laikrodis|Sesijos laikas|Trasa|Prietaisai|Pedalai|Stabdžių balansas|Apversti sankabos rodmenį|Padangos|Stabdžiai|Slėgis|Temperatūra|Tikslas|Gazas|Stabdis|Sankaba|Geriausias|Paskutinis|Prognozė|RAT.|Degalai/ratui|BOKSAI|Treniruotė|Kvalifikacija|Greitas ratas|Laiko iššūkis|Šonaslydis|Greitėjimas|Sesija|Poz.|Vairuotojas|Automobilis|Nr.|Rato laikas|Skirtumas|Visa trasa|Klasės|Spalvos|Auto|Nežinoma|Minkštos|Vidutinės|Kietos|Lietaus|Tarpinės|Sausos|Radaras|Rezultatai|Pritemdymas|Žemėlapis|Fiksuotas|Nuotolis|Pasukimas|Skaidrumas|Įspėjimas|Pakartojimas|Įrašyti|Puslapis|Kitas puslapis|Ankstesnis puslapis|Slėpti|Aukštyn|Žemyn|Mažinti|Didinti|Taikyti|Laikyti nuspaudus, kad rodytų|Apvalus|Vairas|Klavišas|Veiksmas|Paspauskite mygtuką|Išvalyti|Atšaukti|Priskirta|Jau naudojama|Klaida|Žiūrėti atgal|Vaizdas į šonus|Įprastai|Atvirkščiai|Vilkite pele|Baigta|Suliejimas|Mastelis|Atkurti|Lenktynės|Rankiniu būdu|Sąnaudos|Reikia|Bakas|Atsarga|Ratas|Tik važiuojant|Intervalai|Bendra įskaita|Elektronika|Sustojimas boksuose|Variklio režimas|Stabdymas varikliu|Žibintai|Valytuvai|Posūkio signalas|Boksų ribotuvas|Sustojimo strategija|Papildyti degalų|Mišinys|Nekeisti|Sparnas|Remontas|Kėbulas|Pakaba|Variklis|Sukibimas|Oras|Vėjas|Automobilio nuostatos|Įj.|Išj.|Važiavimo kryptis viršuje|Tinklelio nepermatomumas|Posūkis|Kairėn|Dešinėn|Bendras laikas|Tarpas|Kamera|Profilis|Skaičiuoklė|Vertikaliai|Šaltinis|Oficialus|Slinkimas|Klasių spalvos taikomos tik kelių klasių sesijose.|Žvilgsnis blokuojamas elektronikos ir sustojimo strategijos puslapiuose.|Pastaba: tie patys mygtukai MFD ir apsižvalgymui|Lenktynės (min) × 60 ÷ Kvalifikacija / Geriausias (s) = Ratai|Ratai: Apvalinti aukštyn (+1: Auto / Rankiniu būdu)|Ratai × Sąnaudos (L/Ratas) = Degalai (L) · Apvalinti aukštyn|Yra naujinys|Tikrinti naujinimus|Tikrinama…|Naujausia versija|Nepavyko patikrinti naujinimų|GitHub leidimai|OverTake naujinimai|Tuščioji eiga prieš startą|Nustatymai|Kalba|Didelis kontrastas|Važiuojant skaičiuoklė matoma tik per kvalifikaciją.|Valdiklis",
-  hu="hu|Magyar|Menü|Elemek|Gombok|Elrendezés|Üzemanyag|Időmérés|Helyezés|Körök|Stopper|PC órája|Szakasz ideje|Pálya|Műszerek|Pedálok|Fékerőelosztás|Kuplung megfordítása|Gumik|Fékek|Nyomás|Hőmérséklet|Célérték|Gáz|Fék|Kuplung|Legjobb|Utolsó|Becsült|KÖR|Üzemanyag/kör|BOX|Edzés|Időmérő|Gyors kör|Időfutam|Drift|Gyorsulás|Szakasz|Hely|Versenyző|Autó|Szám|Köridő|Eltérés|Teljes pálya|Osztályok|Színek|Auto|Ismeretlen|Lágy|Közepes|Kemény|Eső|Átmeneti|Száraz|Radar|Eredménylista|Sötétítés|Térkép|Rögzített|Hatótáv|Forgatás|Átlátszóság|Riasztás|Visszajátszás|Rögzítés|Oldal|Következő oldal|Előző oldal|Elrejtés|Fel|Le|Csökkentés|Növelés|Alkalmaz|Mutatás nyomva tartva|Kerek|Kormány|Billentyű|Művelet|Nyomj meg egy gombot|Törlés|Mégse|Hozzárendelve|Már foglalt|Hiba|Hátranézés|Oldalnézet|Normál|Fordított|Mozgatás egérrel|Kész|Elmosás|Méret|Visszaállítás|Verseny|Kézi|Fogyasztás|Szükséges|Tank|Tartalék|Kör|Csak élő menetben|Különbségek|Összesített|Elektronika|Bokszkiállás|Motortérkép|Motorfék|Világítás|Ablaktörlő|Irányjelző|Bokszlimiter|Bokszstratégia|Tankolás|Keverék|Nincs csere|Szárny|Javítás|Karosszéria|Felfüggesztés|Motor|Tapadás|Levegő|Szél|Autóbeállítások|Be|Ki|Menetirány felfelé|Rács fedettsége|Kanyar|Balra|Jobbra|Összidő|Időköz|Kamera|Profil|Kalkulátor|Függőleges|Forrás|Hivatalos|Görgetés|Az osztályszínek csak többosztályos menetekben érvényesek.|A körbenézés az Elektronika és a Boxstratégia oldalon le van tiltva.|Megjegyzés: ugyanazok a gombok az MFD-hez és a körbenézéshez|Verseny (min) × 60 ÷ Időmérő / Legjobb (s) = Körök|Körök: Kerekítés felfelé (+1: Auto / Kézi)|Körök × Fogyasztás (L/Kör) = Üzemanyag (L) · Kerekítés felfelé|Frissítés elérhető|Frissítések keresése|Ellenőrzés…|Naprakész|Nem sikerült ellenőrizni a frissítéseket|GitHub-kiadások|OverTake-frissítések|Alapjárat a rajt előtt|Beállítások|Nyelv|Erős kontraszt|Menet közben a kalkulátor csak az időmérőn látható.|Kontroller",
-  mt="mt|Malti|Menu|Elementi|Buttuni|Tqassim|Fjuwil|Ħinijiet|Pożizzjoni|Dawriet|Kronometru|Arloġġ tal-PC|Ħin tas-sessjoni|Korsa|Strumenti|Pedali|Bilanċ tal-brejkijiet|Aqleb il-klaċċ|Tajers|Brejkijiet|Pressjoni|Temperatura|Mira|Gass|Brejk|Klaċċ|L-aħjar|L-aħħar|Tbassir|DAW.|Fjuwil/dawra|PIT|Taħriġ|Kwalifikazzjoni|Dawra veloċi|Kontra l-ħin|Drift|Aċċellerazzjoni|Sessjoni|Poż.|Sewwieq|Karozza|Nru|Ħin tad-dawra|Differenza|Korsa sħiħa|Klassijiet|Kuluri|Auto|Mhux magħrufa|Rotob|Medji|Ibsin|Xita|Intermedji|Niexfa|Radar|Klassifika|Tiskurament|Mappa|Fissa|Firxa|Rotazzjoni|Trasparenza|Twissija|Repetizzjoni|Irrekordja|Paġna|Paġna li jmiss|Paġna ta’ qabel|Aħbi|Fuq|Isfel|Naqqas|Żid|Applika|Żomm magħfus biex turi|Tond|Steering|Tast|Azzjoni|Agħfas buttuna|Ħassar|Ikkanċella|Assenjat|Diġà użat|Żball|Ħares lura|Veduti tal-ġenb|Normali|Bil-maqlub|Iġbed bil-maws|Lest|Ċajpir|Skala|Irrisettja|Tellieqa|Manwali|Konsum|Meħtieġ|Tank|Riżerva|Dawra|F’sessjoni diretta biss|Differenzi|Ġenerali|Elettronika|Waqfa fil-pit|Mappa tal-magna|Brejk tal-magna|Dwal|Wajpers|Indikatur|Limitatur tal-pit|Strateġija tal-pit|Fjuwil żejjed|Taħlita|Bla bidla|Ġewnaħ|Tiswija|Karozzerija|Sospensjoni|Magna|Qabda|Arja|Riħ|Settings tal-karozza|Mixgħul|Mitfi|Direzzjoni tas-sewqan 'il fuq|Opaċità tal-grilja|Dawra|Xellug|Lemin|Ħin totali|Intervall|Kamera|Profil|Kalkolatur|Vertikali|Sors|Uffiċjali|Skrollja|Il-kuluri tal-klassijiet japplikaw biss f’sessjonijiet b’diversi klassijiet.|Il-ħarsa hija mblukkata fl-Elettronika u fl-Istrateġija tal-pit.|Nota: l-istess buttuni għall-MFD u biex tħares madwarek|Tellieqa (min) × 60 ÷ Kwalifikazzjoni / L-aħjar (s) = Dawriet|Dawriet: Arrotonda ’l fuq (+1: Auto / Manwali)|Dawriet × Konsum (L/Dawra) = Fjuwil (L) · Arrotonda ’l fuq|Aġġornament disponibbli|Iċċekkja għal aġġornamenti|Qed jiċċekkja…|L-aħħar verżjoni|Ma setgħux jiġu ċċekkjati l-aġġornamenti|Verżjonijiet GitHub|Aġġornamenti OverTake|Magna wieqfa qabel it-tluq|Settings|Lingwa|Kuntrast għoli|Waqt is-sewqan, il-kalkulatur jidher biss fil-kwalifikazzjoni.|Gamepad",
-  nl="nl|Nederlands|Menu|Widgets|Toetsen|Indeling|Brandstof|Tijden|Positie|Ronden|Stopwatch|Pc-klok|Sessietijd|Baan|Meters|Pedalen|Rembalans|Koppeling omkeren|Banden|Remmen|Druk|Temperatuur|Streefwaarde|Gas|Rem|Koppeling|Beste|Laatste|Prognose|RND|Brandstof/ronde|PIT|Training|Kwalificatie|Snelle ronde|Tijdrit|Drift|Sprint|Sessie|Pos.|Coureur|Auto|Nr.|Rondetijd|Verschil|Hele circuit|Klassen|Kleuren|Auto|Onbekend|Zacht|Medium|Hard|Regen|Intermediates|Droog|Radar|Klassement|Verduistering|Kaart|Vast|Bereik|Rotatie|Transparantie|Waarschuwing|Herhaling|Opnemen|Pagina|Volgende pagina|Vorige pagina|Verbergen|Omhoog|Omlaag|Verlagen|Verhogen|Toepassen|Ingedrukt houden om te tonen|Rond|Stuur|Toets|Actie|Druk op een knop|Wissen|Annuleren|Toegewezen|Al in gebruik|Fout|Achterom kijken|Opzij kijken|Normaal|Omgekeerd|Slepen met de muis|Klaar|Vervaging|Schaal|Herstellen|Race|Handmatig|Verbruik|Benodigd|Tank|Reserve|Ronde|Alleen in live sessies|Verschillen|Algemeen|Elektronica|Pitstop|Motormapping|Motorrem|Verlichting|Ruitenwissers|Richtingaanwijzer|Pitbegrenzer|Pitstrategie|Bijtanken|Compound|Geen wissel|Vleugel|Reparatie|Carrosserie|Ophanging|Motor|Grip|Lucht|Wind|Auto-instellingen|Aan|Uit|Rijrichting boven|Dekking raster|Bocht|Links|Rechts|Totale tijd|Interval|Camera|Profiel|Rekenmachine|Verticaal|Bron|Officieel|Scrollen|Klassekleuren gelden alleen in multiclass-sessies.|Rondkijken is geblokkeerd bij Elektronica en Pitstrategie.|Let op: dezelfde knoppen voor de MFD en om rond te kijken|Race (min) × 60 ÷ Kwalificatie / Beste (s) = Ronden|Ronden: Naar boven afronden (+1: Auto / Handmatig)|Ronden × Verbruik (L/Ronde) = Brandstof (L) · Naar boven afronden|Update beschikbaar|Controleren op updates|Controleren…|Up-to-date|Controleren op updates mislukt|GitHub-releases openen|OverTake-updates openen|Stationair draaien voor de start|Instellingen|Taal|Hoog contrast|Tijdens het rijden is de calculator alleen zichtbaar in de kwalificatie.|Controller",
-  no="no|Norsk|Meny|Paneler|Snarveier|Oppsett|Drivstoff|Tider|Plassering|Runder|Stoppeklokke|PC-klokke|Økttid|Bane|Instrumenter|Pedaler|Bremsebalanse|Snu clutchsignal|Dekk|Bremser|Trykk|Temperatur|Mål|Gass|Brems|Clutch|Beste|Siste|Prognose|RND|Drivstoff/runde|DEPOT|Trening|Kvalifisering|Rask runde|Tidskjøring|Drift|Dragrace|Økt|Plass|Fører|Bil|Nr.|Rundetid|Forskjell|Hele banen|Klasser|Farger|Auto|Ukjent|Myke|Middels|Harde|Regn|Mellomdekk|Tørt|Radar|Resultatliste|Demping|Kart|Fast|Rekkevidde|Rotasjon|Gjennomsiktighet|Varsel|Reprise|Ta opp|Side|Neste side|Forrige side|Skjul|Opp|Ned|Reduser|Øk|Bruk|Hold inne for å vise|Rundt|Ratt|Tast|Handling|Trykk på en knapp|Fjern|Avbryt|Tildelt|Allerede i bruk|Feil|Se bakover|Sideblikk|Normal|Omvendt|Dra med musen|Ferdig|Uskarphet|Skala|Tilbakestill|Løp|Manuelt|Forbruk|Behov|Tank|Reserve|Runde|Kun under kjøring|Avstander|Totalt|Elektronikk|Depotstopp|Motorkart|Motorbrems|Lys|Vindusviskere|Blinklys|Depotbegrenser|Depotstrategi|Drivstoff å fylle|Gummiblanding|Ingen endring|Vinge|Reparasjon|Karosseri|Hjuloppheng|Motor|Grep|Luft|Vind|Bilinnstillinger|På|Av|Kjøreretning opp|Rutenettets opasitet|Sving|Venstre|Høyre|Totaltid|Intervall|Kamera|Profil|Kalkulator|Vertikal|Kilde|Offisiell|Rull|Klassefarger gjelder bare i økter med flere klasser.|Kamerastyring er blokkert i Elektronikk og Pitstrategi.|Merk: samme knapper for MFD og for å se seg rundt|Løp (min) × 60 ÷ Kvalifisering / Beste (s) = Runder|Runder: Rund opp (+1: Auto / Manuelt)|Runder × Forbruk (L/Runde) = Drivstoff (L) · Rund opp|Oppdatering tilgjengelig|Se etter oppdateringer|Sjekker…|Oppdatert|Kunne ikke se etter oppdateringer|GitHub-utgivelser|OverTake-oppdateringer|Tomgang før start|Innstillinger|Språk|Høy kontrast|Under kjøring vises kalkulatoren bare i kvalifiseringen.|Kontroller",
-  pl="pl|Polski|Menu|Elementy|Skróty|Układ|Paliwo|Czasy|Pozycja|Okrążenia|Stoper|Zegar komputera|Zegar sesji|Tor|Zegary|Pedały|Balans hamulców|Odwróć sprzęgło|Opony|Hamulce|Ciśnienie|Temperatura|Optimum|Gaz|Hamulec|Sprzęgło|Najlepsze|Ostatnie|Prognoza|OKR.|Paliwo/okr.|BOKS|Trening|Kwalifikacje|Szybkie okr.|Próba czasowa|Drift|Sprint|Sesja|Poz.|Kierowca|Samochód|Nr|Czas okrążenia|Delta|Cały tor|Klasy|Kolory|Auto|Nieznana|Miękkie|Pośrednie|Twarde|Deszczowe|Przejściowe|Suche|Radar|Tabela graczy|Przyciemnienie|Mapa|Stała|Zasięg|Obrót|Przezroczystość|Alarm|Powtórka|Zapisuj|Strona|Następna strona|Poprzednia strona|Ukryj|Wiersz wyżej|Wiersz niżej|Zmniejsz|Zwiększ|Zmień|Pokazuj przy przytrzymaniu|Okrągła|Kierownica|Klawisz|Funkcja|Naciśnij przycisk|Usuń|Anuluj|Przypisano|Już zajęte|Błąd|Widok do tyłu|Widok na boki|Normalnie|Odwrotnie|Przesuwaj myszką|Gotowe|Rozmycie|Skala|Resetuj|Wyścig|Ręcznie|Spalanie|Potrzebne paliwo|W baku|Rezerwa|Okrążenie|Kalkulator działa tylko podczas sesji na żywo|Odstępy|Klasyfikacja|Elektronika|Pit stop|Mapa silnika|Hamowanie silnikiem|Światła|Wycieraczki|Kierunkowskaz|Ogranicznik w pit lane|Strategia pit stopu|Paliwo do dolania|Mieszanka|Bez zmian|Skrzydło|Naprawa|Nadwozie|Zawieszenie|Silnik|Przyczepność|Powietrze|Wiatr|Ustawienia samochodu|Wł.|Wył.|Kierunek jazdy u góry|Krycie siatki|Zakręt|Spójrz w lewo|Spójrz w prawo|Czas całkowity|Odstęp|Kamera|Profil|Kalkulator|Pionowo|Źródło|Oficjalne|Przewijanie|Kolory klas na mapie działają tylko w sesjach multiclass.|Rozglądanie jest blokowane na ekranach Elektronika i Strategia pit stopu.|Wspólne przyciski MFD i kamery|Czas wyścigu ÷ najlepsze okrążenie kwalifikacji (te same jednostki).|Zaokrąglij liczbę okrążeń w górę (+1, jeśli włączone).|Okrążenia × spalanie na okrążenie; zaokrąglij litry w górę.|Dostępna aktualizacja|Sprawdź aktualizacje|Sprawdzanie…|Wersja aktualna|Nie udało się sprawdzić aktualizacji|Wydania GitHub|Aktualizacje OverTake|Postój przed startem|Ustawienia|Język|Wysoki kontrast|Podczas jazdy kalkulator jest widoczny tylko w kwalifikacjach.|Pad",
-  pt="pt|Português|Menu|Elementos|Atalhos|Disposição|Combustível|Tempos|Posição|Voltas|Cronómetro|Relógio do PC|Tempo de sessão|Pista|Instrumentos|Pedais|Equilíbrio de travagem|Inverter embraiagem|Pneus|Travões|Pressão|Temperatura|Alvo|Acelerador|Travão|Embraiagem|Melhor|Última|Previsão|VTS|Comb./volta|BOXES|Treino|Qualificação|Volta rápida|Contrarrelógio|Drift|Arranque|Sessão|Pos.|Piloto|Carro|N.º|Tempo por volta|Diferença|Circuito inteiro|Classes|Cores|Auto|Desconhecida|Macios|Médios|Duros|Chuva|Intermédios|Seco|Radar|Classificação|Escurecimento|Mapa|Fixo|Alcance|Rotação|Transparência|Alerta|Repetição|Gravar|Página|Página seguinte|Página anterior|Ocultar|Cima|Baixo|Diminuir|Aumentar|Aplicar|Manter premido para mostrar|Redondo|Volante|Tecla|Ação|Prima um botão|Limpar|Cancelar|Atribuído|Já em uso|Erro|Olhar para trás|Vistas laterais|Normal|Invertido|Arrastar com o rato|Concluído|Desfoque|Escala|Repor|Corrida|Manual|Consumo|Necessário|Depósito|Reserva|Volta|Apenas em direto|Intervalos|Geral|Eletrónica|Paragem nas boxes|Mapa do motor|Travão motor|Luzes|Limpa-vidros|Pisca|Limitador nas boxes|Estratégia de boxes|Combustível a adicionar|Composto|Sem alteração|Asa|Reparação|Carroçaria|Suspensão|Motor|Aderência|Ar|Vento|Definições do carro|Sim|Não|Sentido da marcha para cima|Opacidade da grelha|Curva|Esquerda|Direita|Tempo total|Intervalo|Câmara|Perfil|Calculadora|Vertical|Fonte|Oficial|Deslocar|As cores das classes só se aplicam em sessões multiclasse.|O olhar fica bloqueado em Eletrónica e Estratégia de boxes.|Nota: os mesmos botões para o MFD e para olhar à volta|Corrida (min) × 60 ÷ Qualificação / Melhor (s) = Voltas|Voltas: Arredondar para cima (+1: Auto / Manual)|Voltas × Consumo (L/Volta) = Combustível (L) · Arredondar para cima|Atualização disponível|Procurar atualizações|A verificar…|Versão atualizada|Não foi possível procurar atualizações|Versões do GitHub|Atualizações do OverTake|Marcha lenta antes da partida|Definições|Idioma|Alto contraste|Em pista, a calculadora só é visível durante a qualificação.|Comando",
-  ro="ro|Română|Meniu|Elemente|Taste|Aspect|Carburant|Timpi|Poziție|Tururi|Cronometru|Ceas PC|Timp sesiune|Pistă|Instrumente|Pedale|Repartiție frânare|Inversează ambreiajul|Pneuri|Frâne|Presiune|Temperatură|Țintă|Accelerație|Frână|Ambreiaj|Cel mai bun|Ultimul|Estimare|TUR.|Carb./tur|BOXE|Antrenament|Calificări|Tur rapid|Contratimp|Drift|Accelerare|Sesiune|Poz.|Pilot|Mașină|Nr.|Timp pe tur|Diferență|Tot circuitul|Clase|Culori|Auto|Necunoscută|Moi|Medii|Dure|Ploaie|Intermediare|Uscat|Radar|Clasament|Întunecare|Hartă|Fixă|Rază|Rotație|Transparență|Alertă|Reluare|Înregistrează|Pagină|Pagina următoare|Pagina anterioară|Ascunde|Sus|Jos|Redu|Mărește|Aplică|Ține apăsat pentru afișare|Rotund|Volan|Tastă|Acțiune|Apasă un buton|Șterge|Anulează|Atribuit|Deja utilizat|Eroare|Privire în spate|Vederi laterale|Normal|Invers|Trage cu mouse-ul|Gata|Estompare|Scară|Resetează|Cursă|Manual|Consum|Necesar|Rezervor|Rezervă|Tur|Doar în sesiuni live|Diferențe|General|Electronică|Oprire la boxe|Hartă motor|Frână de motor|Lumini|Ștergătoare|Semnalizare|Limitator la boxe|Strategie la boxe|Carburant de adăugat|Compoziție|Fără schimb|Aripă|Reparație|Caroserie|Suspensie|Motor|Aderență|Aer|Vânt|Setări mașină|Pornit|Oprit|Direcția de mers în sus|Opacitatea grilei|Viraj|Stânga|Dreapta|Timp total|Interval|Cameră|Profil|Calculator|Vertical|Sursă|Oficial|Derulare|Culorile claselor se aplică doar în sesiuni cu mai multe clase.|Privirea este blocată în Electronică și Strategia boxelor.|Notă: aceleași butoane pentru MFD și pentru privit în jur|Cursă (min) × 60 ÷ Calificări / Cel mai bun (s) = Tururi|Tururi: Rotunjire în sus (+1: Auto / Manual)|Tururi × Consum (L/Tur) = Carburant (L) · Rotunjire în sus|Actualizare disponibilă|Verifică actualizările|Se verifică…|Versiune actualizată|Verificarea actualizărilor a eșuat|Versiuni GitHub|Actualizări OverTake|Ralanti înainte de start|Setări|Limbă|Contrast ridicat|În mers, calculatorul este vizibil doar în calificări.|Controler",
-  sq="sq|Shqip|Menyja|Elementet|Tastet|Renditja|Karburanti|Kohët|Pozicioni|Xhirot|Kronometri|Ora e kompjuterit|Koha e seancës|Pista|Instrumentet|Pedalet|Balanca e frenave|Përmbys friksionin|Gomat|Frenat|Presioni|Temperatura|Synimi|Gaz|Frena|Friksioni|Më e mira|E fundit|Parashikim|XH.|Karburant/xhiro|BOKS|Stërvitje|Kualifikime|Xhiro e shpejtë|Me kohë|Drift|Përshpejtim|Seancë|Poz.|Piloti|Makina|Nr.|Koha e xhiros|Diferenca|E gjithë pista|Klasat|Ngjyrat|Auto|E panjohur|Të buta|Mesatare|Të forta|Për shi|Të ndërmjetme|Të thata|Radari|Klasifikimi|Errësimi|Harta|Fikse|Rrezja|Rrotullimi|Tejdukshmëria|Alarmi|Rishikimi|Regjistro|Faqja|Faqja tjetër|Faqja e mëparshme|Fshih|Lart|Poshtë|Zvogëlo|Rrit|Zbato|Mbaje shtypur për ta shfaqur|Rrethor|Timoni|Tasti|Veprimi|Shtyp një buton|Fshi|Anulo|Caktuar|Në përdorim|Gabim|Shiko prapa|Pamjet anësore|Normal|Anasjelltas|Tërhiq me maus|U krye|Turbullimi|Shkalla|Rivendos|Gara|Me dorë|Konsumi|Nevojiten|Rezervuari|Rezerva|Xhiro|Vetëm gjatë garës|Diferencat|Klasifikimi|Elektronika|Ndalimi në bokse|Harta e motorit|Frenimi me motor|Dritat|Fshirëset|Sinjali i kthimit|Kufizuesi i bokseve|Strategjia e bokseve|Shto karburant|Përbërja|Pa ndryshim|Krahu|Riparimi|Karroceria|Pezullimi|Motori|Kapja|Ajri|Era|Cilësimet e makinës|Ndezur|Fikur|Drejtimi i lëvizjes lart|Dukshmëria e rrjetës|Kthesë|Majtas|Djathtas|Koha totale|Intervali|Kamera|Profili|Llogaritësi|Vertikal|Burimi|Zyrtar|Lëvizje|Ngjyrat e klasave vlejnë vetëm në seanca me shumë klasa.|Pamja bllokohet te Elektronika dhe Strategjia e pit-stopit.|Shënim: të njëjtat butona për MFD dhe për të parë përreth|Gara (min) × 60 ÷ Kualifikime / Më e mira (s) = Xhirot|Xhirot: Rrumbullakos lart (+1: Auto / Me dorë)|Xhirot × Konsumi (L/Xhiro) = Karburanti (L) · Rrumbullakos lart|Përditësim i disponueshëm|Kontrollo për përditësime|Duke kontrolluar…|Versioni më i fundit|Kontrolli i përditësimeve dështoi|Versionet GitHub|Përditësimet OverTake|Punë boshe para nisjes|Cilësimet|Gjuha|Kontrast i lartë|Gjatë drejtimit, llogaritësi shfaqet vetëm në kualifikime.|Gamepad",
-  sk="sk|Slovenčina|Menu|Prvky|Skratky|Rozloženie|Palivo|Časy|Pozícia|Kolá|Stopky|Hodiny PC|Čas relácie|Trať|Budíky|Pedále|Rozdelenie brzdnej sily|Obrátiť spojku|Pneumatiky|Brzdy|Tlak|Teplota|Cieľ|Plyn|Brzda|Spojka|Najlepšie|Posledné|Odhad|KOLÁ|Palivo/kolo|BOX|Tréning|Kvalifikácia|Rýchle kolo|Časovka|Drift|Šprint|Relácia|Poz.|Jazdec|Auto|Č.|Čas kola|Rozdiel|Celá trať|Triedy|Farby|Auto|Neznáma|Mäkké|Stredné|Tvrdé|Dažďové|Prechodné|Suché|Radar|Poradie|Stmavenie|Mapa|Pevná|Dosah|Otočenie|Priehľadnosť|Výstraha|Záznam|Uložiť|Strana|Ďalšia strana|Predchádzajúca strana|Skryť|Hore|Dole|Znížiť|Zvýšiť|Použiť|Zobraziť pri podržaní|Okrúhly|Volant|Kláves|Funkcia|Stlač tlačidlo|Vymazať|Zrušiť|Priradené|Už obsadené|Chyba|Pohľad dozadu|Pohľad do strán|Normálne|Obrátene|Presúvať myšou|Hotovo|Rozmazanie|Mierka|Obnoviť|Preteky|Ručne|Spotreba|Potrebné palivo|Nádrž|Rezerva|Kolo|Len počas jazdy|Odstupy|Celkové poradie|Elektronika|Zastávka v boxoch|Mapa motora|Brzdenie motorom|Svetlá|Stierače|Smerovka|Obmedzovač v boxoch|Stratégia boxov|Doplniť palivo|Zmes|Bez zmeny|Krídlo|Oprava|Karoséria|Zavesenie|Motor|Priľnavosť|Vzduch|Vietor|Nastavenia auta|Zap.|Vyp.|Smer jazdy nahor|Krytie mriežky|Zákruta|Vľavo|Vpravo|Celkový čas|Odstup|Kamera|Profil|Kalkulačka|Zvislo|Zdroj|Oficiálne|Posun|Farby tried platia iba v reláciách s viacerými triedami.|Pohľad je blokovaný v elektronike a stratégii boxov.|Poznámka: rovnaké tlačidlá pre MFD a rozhliadanie sa|Preteky (min) × 60 ÷ Kvalifikácia / Najlepšie (s) = Kolá|Kolá: Zaokrúhli nahor (+1: Auto / Ručne)|Kolá × Spotreba (L/Kolo) = Palivo (L) · Zaokrúhli nahor|Dostupná aktualizácia|Skontrolovať aktualizácie|Kontrola…|Aktuálna verzia|Kontrola aktualizácií zlyhala|Vydania GitHub|Aktualizácie OverTake|Voľnobeh pred štartom|Nastavenia|Jazyk|Vysoký kontrast|Počas jazdy je kalkulačka viditeľná iba v kvalifikácii.|Gamepad",
-  sl="sl|Slovenščina|Meni|Gradniki|Bližnjice|Razpored|Gorivo|Časi|Položaj|Krogi|Štoparica|Ura računalnika|Čas seje|Steza|Merilniki|Pedala|Porazdelitev zaviranja|Obrni sklopko|Pnevmatike|Zavore|Tlak|Temperatura|Cilj|Plin|Zavora|Sklopka|Najboljši|Zadnji|Napoved|KR.|Gorivo/krog|BOKSI|Trening|Kvalifikacije|Hitri krog|Na čas|Drift|Pospeševanje|Seja|Pol.|Voznik|Avto|Št.|Čas kroga|Razlika|Celotna steza|Razredi|Barve|Samodejno|Neznan|Mehke|Srednje|Trde|Dežne|Vmesne|Suhe|Radar|Razvrstitev|Zatemnitev|Zemljevid|Fiksen|Doseg|Zasuk|Prosojnost|Opozorilo|Posnetek|Snemaj|Stran|Naslednja stran|Prejšnja stran|Skrij|Gor|Dol|Zmanjšaj|Povečaj|Uporabi|Drži za prikaz|Okrogel|Volan|Tipka|Dejanje|Pritisni gumb|Počisti|Prekliči|Dodeljeno|Že zasedeno|Napaka|Pogled nazaj|Stranski pogled|Običajno|Obrnjeno|Povleci z miško|Končano|Zameglitev|Merilo|Ponastavi|Dirka|Ročno|Poraba|Potrebno|Rezervoar|Rezerva|Krog|Samo med vožnjo|Razmiki|Skupni vrstni red|Elektronika|Postanek v boksih|Mapa motorja|Zaviranje z motorjem|Luči|Brisalci|Smernik|Omejevalnik v boksih|Strategija postankov|Dolij gorivo|Zmes|Brez menjave|Krilce|Popravilo|Karoserija|Vzmetenje|Motor|Oprijem|Zrak|Veter|Nastavitve vozila|Vklop|Izklop|Smer vožnje navzgor|Neprosojnost mreže|Zavoj|Levo|Desno|Skupni čas|Razmik|Kamera|Profil|Kalkulator|Navpično|Vir|Uradno|Drsenje|Barve razredov veljajo le v sejah z več razredi.|Pogled je blokiran v elektroniki in strategiji postanka.|Opomba: isti gumbi za MFD in za ogledovanje okoli|Dirka (min) × 60 ÷ Kvalifikacije / Najboljši (s) = Krogi|Krogi: Zaokroži navzgor (+1: Samodejno / Ročno)|Krogi × Poraba (L/Krog) = Gorivo (L) · Zaokroži navzgor|Na voljo je posodobitev|Preveri posodobitve|Preverjanje…|Najnovejša različica|Preverjanje posodobitev ni uspelo|Izdaje GitHub|Posodobitve OverTake|Prosti tek pred startom|Nastavitve|Jezik|Visok kontrast|Med vožnjo je kalkulator viden le v kvalifikacijah.|Igralni plošček",
-  fi="fi|Suomi|Valikko|Osiot|Painikkeet|Asettelu|Polttoaine|Ajat|Sijoitus|Kierrokset|Sekuntikello|Tietokoneen kello|Jakson kello|Rata|Mittarit|Polkimet|Jarrutasapaino|Käännä kytkin|Renkaat|Jarrut|Paine|Lämpötila|Tavoite|Kaasu|Jarru|Kytkin|Paras|Viimeisin|Arvio|KRS|Polttoaine/krs|VARIKKO|Harjoitus|Aika-ajo|Nopea kierros|Kelloa vastaan|Driftaus|Kiihdytys|Jakso|Sija|Kuljettaja|Auto|Nro|Kierrosaika|Ero|Koko rata|Luokat|Värit|Auto|Tuntematon|Pehmeät|Keskikovat|Kovat|Sade|Välikeli|Kuiva|Tutka|Tulostaulu|Tummennus|Kartta|Kiinteä|Kantama|Kierto|Läpinäkyvyys|Varoitus|Uusinta|Tallenna|Sivu|Seuraava sivu|Edellinen sivu|Piilota|Ylös|Alas|Vähennä|Lisää|Käytä|Näytä pitämällä pohjassa|Pyöreä|Ratti|Näppäin|Toiminto|Paina painiketta|Tyhjennä|Peruuta|Määritetty|Jo käytössä|Virhe|Katso taakse|Sivunäkymät|Normaali|Käänteinen|Vedä hiirellä|Valmis|Sumennus|Skaala|Palauta|Kilpailu|Käsin|Kulutus|Tarve|Säiliö|Vara|Kierros|Vain ajon aikana|Aikaerot|Yhteistulos|Elektroniikka|Varikkokäynti|Moottorikartta|Moottorijarru|Valot|Pyyhkimet|Vilkku|Varikkorajoitin|Varikkostrategia|Lisättävä polttoaine|Seos|Ei vaihtoa|Siipi|Korjaus|Kori|Jousitus|Moottori|Pito|Ilma|Tuuli|Auton asetukset|Päällä|Pois|Ajosuunta ylös|Ruudukon peittävyys|Mutka|Vasemmalle|Oikealle|Kokonaisaika|Väli|Kamera|Profiili|Laskin|Pystysuora|Lähde|Virallinen|Vieritys|Luokkavärit toimivat vain moniluokkaisissa istunnoissa.|Katseenohjaus on estetty elektroniikka- ja varikkostrategiasivuilla.|Huomio: samat painikkeet MFD:lle ja ympärilleen katsomiseen|Kilpailu (min) × 60 ÷ Aika-ajo / Paras (s) = Kierrokset|Kierrokset: Pyöristä ylöspäin (+1: Auto / Käsin)|Kierrokset × Kulutus (L/Kierros) = Polttoaine (L) · Pyöristä ylöspäin|Päivitys saatavilla|Tarkista päivitykset|Tarkistetaan…|Ajan tasalla|Päivitysten tarkistus epäonnistui|GitHub-julkaisut|OverTake-päivitykset|Tyhjäkäynti ennen lähtöä|Asetukset|Kieli|Suuri kontrasti|Ajon aikana laskuri näkyy vain aika-ajossa.|Peliohjain",
-  sv="sv|Svenska|Meny|Paneler|Knappar|Layout|Bränsle|Tider|Placering|Varv|Stoppur|Datorklocka|Passklocka|Bana|Mätare|Pedaler|Bromsbalans|Invertera koppling|Däck|Bromsar|Tryck|Temperatur|Mål|Gas|Broms|Koppling|Bästa|Senaste|Prognos|VARV|Bränsle/varv|DEPÅ|Träning|Kval|Snabbvarv|Tidkörning|Drift|Dragracing|Pass|Plats|Förare|Bil|Nr|Varvtid|Skillnad|Hela banan|Klasser|Färger|Auto|Okänd|Mjuka|Medel|Hårda|Regn|Mellan|Torrt|Radar|Ställning|Nedtoning|Karta|Fast|Räckvidd|Rotation|Genomskinlighet|Varning|Repris|Spela in|Sida|Nästa sida|Föregående sida|Dölj|Upp|Ner|Minska|Öka|Verkställ|Håll inne för att visa|Rund|Ratt|Tangent|Funktion|Tryck på en knapp|Rensa|Avbryt|Tilldelad|Redan upptagen|Fel|Titta bakåt|Sidovyer|Normal|Omvänd|Dra med musen|Klar|Oskärpa|Skala|Återställ|Lopp|Manuellt|Förbrukning|Behov|Tank|Reserv|Varv|Endast under körning|Avstånd|Totalt|Elektronik|Depåstopp|Motormapp|Motorbroms|Ljus|Vindrutetorkare|Blinkers|Depåbegränsare|Depåstrategi|Bränsle att fylla på|Gummiblandning|Inget byte|Vinge|Reparation|Kaross|Hjulupphängning|Motor|Grepp|Luft|Vind|Bilinställningar|På|Av|Körriktning uppåt|Rutnätets opacitet|Kurva|Vänster|Höger|Totaltid|Intervall|Kamera|Profil|Kalkylator|Vertikal|Källa|Officiell|Rulla|Klassfärger gäller bara i sessioner med flera klasser.|Blickstyrning är blockerad i Elektronik och Depåstrategi.|Obs: samma knappar för MFD och för att se sig omkring|Lopp (min) × 60 ÷ Kval / Bästa (s) = Varv|Varv: Avrunda uppåt (+1: Auto / Manuellt)|Varv × Förbrukning (L/Varv) = Bränsle (L) · Avrunda uppåt|Uppdatering tillgänglig|Sök efter uppdateringar|Söker…|Uppdaterad|Kunde inte söka efter uppdateringar|GitHub-versioner|OverTake-uppdateringar|Tomgång före start|Inställningar|Språk|Hög kontrast|Under körning visas kalkylatorn bara under kvalet.|Handkontroll",
-  tr="tr|Türkçe|Menü|Öğeler|Tuşlar|Düzen|Yakıt|Zamanlar|Sıra|Turlar|Kronometre|Bilgisayar saati|Seans saati|Pist|Göstergeler|Pedallar|Fren dengesi|Debriyajı ters çevir|Lastikler|Frenler|Basınç|Sıcaklık|Hedef|Gaz|Fren|Debriyaj|En iyi|Son|Tahmin|TUR|Yakıt/tur|PİT|Antrenman|Sıralama|Hızlı tur|Zamana karşı|Drift|Kalkış|Seans|Sıra|Sürücü|Araç|No.|Tur zamanı|Fark|Tüm pist|Sınıflar|Renkler|Otomatik|Bilinmiyor|Yumuşak|Orta|Sert|Yağmur|Geçiş|Kuru|Radar|Sıralama|Karartma|Harita|Sabit|Menzil|Döndürme|Şeffaflık|Uyarı|Tekrar|Kaydet|Sayfa|Sonraki sayfa|Önceki sayfa|Gizle|Yukarı|Aşağı|Azalt|Artır|Uygula|Göstermek için basılı tut|Yuvarlak|Direksiyon|Tuş|İşlev|Bir tuşa bas|Sil|İptal|Atandı|Zaten kullanımda|Hata|Arkaya bak|Yan görünümler|Normal|Ters|Fareyle sürükle|Bitti|Bulanıklık|Ölçek|Sıfırla|Yarış|Elle|Tüketim|Gereken|Depo|Yedek|Tur|Yalnızca canlı seansta|Farklar|Genel sıralama|Elektronik|Pit stop|Motor haritası|Motor freni|Farlar|Silecekler|Sinyal|Pit hız sınırı|Pit stratejisi|Eklenecek yakıt|Hamur|Değişiklik yok|Kanat|Onarım|Kaporta|Süspansiyon|Motor|Yol tutuşu|Hava|Rüzgâr|Araç ayarları|Açık|Kapalı|Sürüş yönü yukarı|Izgara opaklığı|Viraj|Sol|Sağ|Toplam süre|Aralık|Kamera|Profil|Hesaplayıcı|Dikey|Kaynak|Resmî|Kaydır|Sınıf renkleri yalnızca çok sınıflı seanslarda geçerlidir.|Elektronik ve Pit Stratejisi ekranlarında bakış engellenir.|Not: MFD ve etrafa bakma için aynı düğmeler|Yarış (min) × 60 ÷ Sıralama / En iyi (s) = Turlar|Turlar: Yukarı yuvarla (+1: Otomatik / Elle)|Turlar × Tüketim (L/Tur) = Yakıt (L) · Yukarı yuvarla|Güncelleme mevcut|Güncellemeleri denetle|Denetleniyor…|Güncel|Güncellemeler denetlenemedi|GitHub sürümleri|OverTake güncellemeleri|Start öncesi rölanti|Ayarlar|Dil|Yüksek karşıtlık|Sürüş sırasında hesap makinesi yalnızca sıralama turlarında görünür.|Oyun kolu",
-  el="el|Ελληνικά|Μενού|Στοιχεία|Πλήκτρα|Διάταξη|Καύσιμα|Χρόνοι|Θέση|Γύροι|Χρονόμετρο|Ρολόι υπολογιστή|Χρόνος περιόδου|Πίστα|Όργανα|Πεντάλ|Κατανομή πέδησης|Αντιστροφή συμπλέκτη|Ελαστικά|Φρένα|Πίεση|Θερμοκρασία|Στόχος|Γκάζι|Φρένο|Συμπλέκτης|Καλύτερος|Τελευταίος|Πρόβλεψη|ΓΥΡ.|Καύσιμο/γύρο|ΠΙΤ|Δοκιμές|Κατατακτήριες|Γρήγορος γύρος|Χρονομέτρηση|Ντριφτ|Επιτάχυνση|Περίοδος|Θέση|Οδηγός|Αυτοκίνητο|Αρ.|Χρόνος γύρου|Διαφορά|Ολόκληρη πίστα|Κατηγορίες|Χρώματα|Αυτόματο|Άγνωστη|Μαλακά|Μεσαία|Σκληρά|Βροχής|Ενδιάμεσα|Στεγνά|Ραντάρ|Κατάταξη|Σκίαση|Χάρτης|Σταθερός|Εμβέλεια|Περιστροφή|Διαφάνεια|Προειδοποίηση|Επανάληψη|Εγγραφή|Σελίδα|Επόμενη σελίδα|Προηγούμενη σελίδα|Απόκρυψη|Πάνω|Κάτω|Μείωση|Αύξηση|Εφαρμογή|Κράτημα για εμφάνιση|Στρογγυλό|Τιμόνι|Πλήκτρο|Ενέργεια|Πατήστε κουμπί|Διαγραφή|Ακύρωση|Ανατέθηκε|Σε χρήση|Σφάλμα|Πίσω όψη|Πλευρικές όψεις|Κανονικά|Αντίστροφα|Σύρετε με το ποντίκι|Τέλος|Θόλωση|Κλίμακα|Επαναφορά|Αγώνας|Χειροκίνητα|Κατανάλωση|Απαιτούνται|Ρεζερβουάρ|Απόθεμα|Γύρος|Μόνο σε ζωντανή περίοδο|Διαφορές|Γενική κατάταξη|Ηλεκτρονικά|Στάση στα πιτ|Χάρτης κινητήρα|Πέδηση κινητήρα|Φώτα|Υαλοκαθαριστήρες|Φλας|Περιοριστής πιτ|Στρατηγική πιτ|Προσθήκη καυσίμου|Γόμα|Χωρίς αλλαγή|Αεροτομή|Επισκευή|Αμάξωμα|Ανάρτηση|Κινητήρας|Πρόσφυση|Αέρας|Άνεμος|Ρυθμίσεις αυτοκινήτου|Ενεργό|Ανενεργό|Κατεύθυνση κίνησης προς τα πάνω|Αδιαφάνεια πλέγματος|Στροφή|Αριστερά|Δεξιά|Συνολικός χρόνος|Διαφορά|Κάμερα|Προφίλ|Υπολογιστής|Κατακόρυφα|Πηγή|Επίσημο|Κύλιση|Τα χρώματα κατηγοριών ισχύουν μόνο σε περιόδους πολλών κατηγοριών.|Η θέα μπλοκάρεται στα Ηλεκτρονικά και στη Στρατηγική πιτ.|Σημείωση: τα ίδια κουμπιά για το MFD και για να κοιτάτε γύρω|Αγώνας (min) × 60 ÷ Κατατακτήριες / Καλύτερος (s) = Γύροι|Γύροι: Στρογγυλοποίηση προς τα πάνω (+1: Αυτόματο / Χειροκίνητα)|Γύροι × Κατανάλωση (L/Γύρος) = Καύσιμα (L) · Στρογγυλοποίηση προς τα πάνω|Διαθέσιμη ενημέρωση|Έλεγχος ενημερώσεων|Έλεγχος…|Ενημερωμένο|Αποτυχία ελέγχου ενημερώσεων|Εκδόσεις GitHub|Ενημερώσεις OverTake|Ρελαντί πριν την εκκίνηση|Ρυθμίσεις|Γλώσσα|Υψηλή αντίθεση|Κατά την οδήγηση, η αριθμομηχανή εμφανίζεται μόνο στις κατατακτήριες δοκιμές.|Χειριστήριο",
-  be="be|Беларуская|Меню|Элементы|Клавішы|Макет|Паліва|Час|Пазіцыя|Кругі|Секундамер|Гадзіннік ПК|Час сесіі|Траса|Прыборы|Педалі|Баланс тармазоў|Інвертаваць счапленне|Шыны|Тармазы|Ціск|Тэмпература|Аптымум|Газ|Тормаз|Счапленне|Найлепшы|Апошні|Прагноз|КРУГ|Паліва/круг|БОКСЫ|Трэніроўка|Кваліфікацыя|Хуткі круг|На час|Дрыфт|Драг|Сесія|Паз.|Кіроўца|Аўто|№|Час круга|Розніца|Уся траса|Класы|Колеры|Аўта|Невядомы|Мяккія|Сярэднія|Цвёрдыя|Дажджавыя|Прамежкавыя|Сухія|Радар|Табліца|Зацямненне|Карта|Нерухомая|Радыус|Паварот|Празрыстасць|Папярэджанне|Паўтор|Запісваць|Старонка|Наступная старонка|Папярэдняя старонка|Схаваць|Уверх|Уніз|Зменшыць|Павялічыць|Ужыць|Утрымліваць для паказу|Круглы|Руль|Клавіша|Дзеянне|Націсніце кнопку|Ачысціць|Скасаваць|Прызначана|Ужо занята|Памылка|Погляд назад|Погляд убок|Звычайна|Наадварот|Перацягнуць мышшу|Гатова|Размыццё|Маштаб|Скінуць|Гонка|Уручную|Выдатак|Патрэбна|Бак|Запас|Круг|Толькі падчас заезду|Інтэрвалы|Агульны залік|Электроніка|Піт-стоп|Карта рухавіка|Тармажэнне рухавіком|Фары|Шклоачышчальнікі|Паказальнік павароту|Абмежавальнік у боксах|Стратэгія піт-стопу|Даліць паліва|Склад шын|Без змен|Антыкрыло|Рамонт|Кузаў|Падвеска|Рухавік|Счапленне|Паветра|Вецер|Налады аўто|Укл.|Выкл.|Кірунак руху ўверх|Непразрыстасць сеткі|Паварот|Налева|Направа|Агульны час|Інтэрвал|Камера|Профіль|Калькулятар|Вертыкальна|Крыніца|Афіцыйна|Пракрутка|Колеры класаў дзейнічаюць толькі ў шматкласавых сесіях.|Агляд заблакаваны ў электроніцы і стратэгіі піт-стопу.|Заўвага: тыя ж кнопкі для MFD і агляду вакол|Гонка (min) × 60 ÷ Кваліфікацыя / Найлепшы (s) = Кругі|Кругі: Акругліць уверх (+1: Аўта / Уручную)|Кругі × Выдатак (L/Круг) = Паліва (L) · Акругліць уверх|Даступна абнаўленне|Праверыць абнаўленні|Праверка…|Актуальная версія|Не ўдалося праверыць абнаўленні|Выпускі GitHub|Абнаўленні OverTake|Халасты ход перад стартам|Налады|Мова|Высокая кантраснасць|Падчас руху калькулятар бачны толькі ў кваліфікацыі.|Геймпад",
-  bg="bg|Български|Меню|Елементи|Бутони|Подредба|Гориво|Времена|Позиция|Обиколки|Хронометър|Часовник на ПК|Време на сесията|Писта|Уреди|Педали|Баланс на спирачките|Обърни съединителя|Гуми|Спирачки|Налягане|Температура|Цел|Газ|Спирачка|Съединител|Най-добра|Последна|Прогноза|ОБ.|Гориво/об.|БОКС|Тренировка|Квалификация|Бърза обиколка|За време|Дрифт|Драг|Сесия|Поз.|Пилот|Кола|№|Време за обиколка|Разлика|Цяло трасе|Класове|Цветове|Авто|Неизвестен|Меки|Средни|Твърди|За дъжд|Междинни|За сухо|Радар|Класиране|Затъмняване|Карта|Неподвижна|Обхват|Завъртане|Прозрачност|Предупреждение|Повторение|Записвай|Страница|Следваща страница|Предишна страница|Скрий|Нагоре|Надолу|Намали|Увеличи|Приложи|Задръж за показване|Кръгъл|Волан|Клавиш|Действие|Натиснете бутон|Изчисти|Отказ|Зададено|Вече е заето|Грешка|Поглед назад|Поглед встрани|Нормално|Обратно|Премести с мишката|Готово|Размазване|Мащаб|Нулирай|Състезание|Ръчно|Разход|Необходимо|Резервоар|Резерв|Обиколка|Само на живо|Разлики|Общо класиране|Електроника|Питстоп|Карта на двигателя|Моторна спирачка|Фарове|Чистачки|Мигач|Ограничител в бокса|Стратегия за бокса|Добавяне на гориво|Смес|Без смяна|Крило|Ремонт|Каросерия|Окачване|Двигател|Сцепление|Въздух|Вятър|Настройки на колата|Вкл.|Изкл.|Посока на движение нагоре|Непрозрачност на мрежата|Завой|Наляво|Надясно|Общо време|Интервал|Камера|Профил|Калкулатор|Вертикално|Източник|Официално|Превъртане|Цветовете на класовете важат само в сесии с няколко класа.|Оглеждането е блокирано в Електроника и Стратегия за бокса.|Забележка: същите бутони за MFD и за оглеждане|Състезание (min) × 60 ÷ Квалификация / Най-добра (s) = Обиколки|Обиколки: Закръгли нагоре (+1: Авто / Ръчно)|Обиколки × Разход (L/Обиколка) = Гориво (L) · Закръгли нагоре|Налична актуализация|Провери за обновления|Проверка…|Актуална версия|Неуспешна проверка за обновления|Версии в GitHub|Обновления в OverTake|Празен ход преди старта|Настройки|Език|Висок контраст|По време на шофиране калкулаторът се вижда само в квалификацията.|Геймпад",
-  kk="kk|Қазақша|Мәзір|Бөліктер|Пернелер|Орналасу|Отын|Уақыт|Орын|Айналымдар|Секундомер|Компьютер сағаты|Сессия уақыты|Трасса|Аспаптар|Педальдар|Тежегіш теңгерімі|Іліністі кері бұру|Шиналар|Тежегіштер|Қысым|Температура|Мақсат|Газ|Тежегіш|Ілініс|Үздік|Соңғы|Болжам|АЙН.|Отын/айналым|БОКС|Жаттығу|Іріктеу|Жылдам айналым|Уақытқа жарыс|Дрифт|Үдеу|Сессия|Орын|Жүргізуші|Көлік|№|Айналым уақыты|Айырма|Толық трасса|Санаттар|Түстер|Авто|Белгісіз|Жұмсақ|Орташа|Қатты|Жаңбыр|Аралық|Құрғақ|Радар|Кесте|Күңгірттеу|Карта|Бекітілген|Ауқым|Бұру|Мөлдірлік|Ескерту|Қайталау|Жазу|Бет|Келесі бет|Алдыңғы бет|Жасыру|Жоғары|Төмен|Азайту|Арттыру|Қолдану|Көрсету үшін басып ұстау|Дөңгелек|Рөл|Перне|Әрекет|Түймені басыңыз|Өшіру|Бас тарту|Тағайындалды|Бос емес|Қате|Артқа қарау|Жанға қарау|Қалыпты|Кері|Тінтуірмен жылжыту|Дайын|Бұлыңғырлық|Масштаб|Қалпына келтіру|Жарыс|Қолмен|Шығын|Қажет|Бак|Қор|Айналым|Тек жарыс кезінде|Аралықтар|Жалпы есеп|Электроника|Пит-стоп|Қозғалтқыш картасы|Қозғалтқышпен тежеу|Шамдар|Әйнек тазалағыштар|Бұрылыс шамы|Пит шектегіші|Пит стратегиясы|Қосылатын отын|Қоспа|Өзгеріссіз|Қанат|Жөндеу|Шанақ|Аспа|Қозғалтқыш|Ілінісу|Ауа|Жел|Көлік баптаулары|Қос.|Өш.|Жүру бағыты жоғары|Тордың көрінуі|Бұрылыс|Солға|Оңға|Жалпы уақыт|Аралық|Камера|Профиль|Калькулятор|Тік|Дереккөз|Ресми|Айналдыру|Сынып түстері тек көпсыныпты сессияларда қолданылады.|Электроника мен пит стратегиясында камера бұғатталады.|Ескертпе: MFD және айналаға қарау үшін бірдей түймелер|Жарыс (min) × 60 ÷ Іріктеу / Үздік (s) = Айналымдар|Айналымдар: Жоғары қарай дөңгелектеу (+1: Авто / Қолмен)|Айналымдар × Шығын (L/Айналым) = Отын (L) · Жоғары қарай дөңгелектеу|Жаңарту қолжетімді|Жаңартуларды тексеру|Тексерілуде…|Соңғы нұсқа|Жаңартуларды тексеру сәтсіз аяқталды|GitHub шығарылымдары|OverTake жаңартулары|Старт алдындағы бос жүріс|Баптаулар|Тіл|Жоғары контраст|Жүріс кезінде калькулятор тек іріктеу кезеңінде көрінеді.|Геймпад",
-  mk="mk|Македонски|Мени|Елементи|Кратенки|Распоред|Гориво|Времиња|Позиција|Кругови|Штоперица|Часовник на ПК|Време на сесија|Патека|Инструменти|Педали|Баланс на сопирачките|Обрати ја спојката|Гуми|Сопирачки|Притисок|Температура|Цел|Гас|Сопирачка|Спојка|Најдобар|Последен|Процена|КР.|Гориво/круг|БОКС|Тренинг|Квалификации|Брз круг|На време|Дрифт|Забрзување|Сесија|Поз.|Возач|Автомобил|Бр.|Време на круг|Разлика|Цела патека|Класи|Бои|Авто|Непозната|Меки|Средни|Тврди|Дождовни|Преодни|Суви|Радар|Пласман|Затемнување|Мапа|Фиксна|Досег|Ротација|Проѕирност|Предупредување|Снимка|Снимај|Страница|Следна страница|Претходна страница|Сокриј|Горе|Долу|Намали|Зголеми|Примени|Држи за приказ|Тркалезен|Волан|Копче|Дејство|Притисни копче|Избриши|Откажи|Доделено|Веќе зафатено|Грешка|Поглед назад|Страничен поглед|Нормално|Обратно|Повлечи со глувчето|Готово|Замаглување|Размер|Ресетирај|Трка|Рачно|Потрошувачка|Потребно|Резервоар|Резерва|Круг|Само во возење|Разлики|Вкупен пласман|Електроника|Стоп во бокс|Мапа на моторот|Моторно сопирање|Светла|Бришачи|Трепкач|Ограничувач во бокс|Стратегија за бокс|Додај гориво|Смеса|Без промена|Крило|Поправка|Каросерија|Суспензија|Мотор|Прилепување|Воздух|Ветер|Поставки на возилото|Вкл.|Искл.|Насока на возење нагоре|Непроѕирност на мрежата|Свиок|Лево|Десно|Вкупно време|Интервал|Камера|Профил|Калкулатор|Вертикално|Извор|Официјално|Лизгање|Боите на класите важат само во сесии со повеќе класи.|Погледот е блокиран во електроника и стратегија за бокс.|Забелешка: исти копчиња за MFD и за гледање наоколу|Трка (min) × 60 ÷ Квалификации / Најдобар (s) = Кругови|Кругови: Заокружи нагоре (+1: Авто / Рачно)|Кругови × Потрошувачка (L/Круг) = Гориво (L) · Заокружи нагоре|Достапно ажурирање|Провери за ажурирања|Проверка…|Најнова верзија|Проверката не успеа|Изданија на GitHub|Ажурирања на OverTake|Празен од пред стартот|Поставки|Јазик|Висок контраст|При возење калкулаторот се прикажува само во квалификациите.|Гејмпад",
-  ru="ru|Русский|Меню|Виджеты|Клавиши|Макет|Топливо|Время|Позиция|Круги|Секундомер|Часы ПК|Время сессии|Трасса|Приборы|Педали|Баланс тормозов|Инвертировать сцепление|Шины|Тормоза|Давление|Температура|Оптимум|Газ|Тормоз|Сцепление|Лучший|Последний|Прогноз|КРУГ|Топливо/круг|БОКСЫ|Тренировка|Квалификация|Быстрый круг|На время|Дрифт|Драг|Сессия|Поз.|Пилот|Машина|№|Время круга|Разница|Вся трасса|Классы|Цвета|Авто|Неизвестный|Мягкие|Средние|Жёсткие|Дождевые|Промежуточные|Сухие|Радар|Таблица|Затемнение|Карта|Неподвижная|Радиус|Поворот|Прозрачность|Предупреждение|Повтор|Записывать|Страница|Следующая страница|Предыдущая страница|Скрыть|Вверх|Вниз|Уменьшить|Увеличить|Применить|Удерживать для показа|Круглый|Руль|Клавиша|Действие|Нажмите кнопку|Очистить|Отмена|Назначено|Уже занято|Ошибка|Вид назад|Вид по сторонам|Обычно|Наоборот|Перетащить мышью|Готово|Размытие|Масштаб|Сбросить|Гонка|Вручную|Расход|Требуется|Бак|Запас|Круг|Только во время заезда|Интервалы|Общий зачёт|Электроника|Пит-стоп|Карта двигателя|Торможение двигателем|Фары|Стеклоочистители|Поворотник|Лимитер на пит-лейне|Стратегия пит-стопа|Долить топливо|Состав шин|Без замены|Антикрыло|Ремонт|Кузов|Подвеска|Двигатель|Сцепление|Воздух|Ветер|Настройки машины|Вкл.|Выкл.|Направление движения вверх|Непрозрачность сетки|Поворот|Влево|Вправо|Общее время|Интервал|Камера|Профиль|Калькулятор|Вертикально|Источник|Официально|Прокрутка|Цвета классов действуют только в многоклассовых сессиях.|Обзор заблокирован в электронике и стратегии пит-стопа.|Примечание: одни и те же кнопки для MFD и обзора|Гонка (min) × 60 ÷ Квалификация / Лучший (s) = Круги|Круги: Округлить вверх (+1: Авто / Вручную)|Круги × Расход (L/Круг) = Топливо (L) · Округлить вверх|Доступно обновление|Проверить обновления|Проверка…|Актуальная версия|Не удалось проверить обновления|Выпуски GitHub|Обновления OverTake|Холостой ход перед стартом|Настройки|Язык|Высокая контрастность|Во время езды калькулятор виден только в квалификации.|Геймпад",
-  sr="sr|Српски|Мени|Елементи|Пречице|Распоред|Гориво|Времена|Позиција|Кругови|Штоперица|Сат рачунара|Време сесије|Стаза|Инструменти|Педале|Баланс кочница|Обрни квачило|Гуме|Кочнице|Притисак|Температура|Циљ|Гас|Кочница|Квачило|Најбољи|Последњи|Процена|КР.|Гориво/круг|БОКС|Тренинг|Квалификације|Брзи круг|На време|Дрифт|Убрзање|Сесија|Поз.|Возач|Ауто|Бр.|Време круга|Разлика|Цела стаза|Класе|Боје|Ауто|Непозната|Меке|Средње|Тврде|Кишне|Прелазне|Суве|Радар|Пласман|Затамњење|Мапа|Фиксна|Домет|Ротација|Провидност|Упозорење|Снимак|Сними|Страница|Следећа страница|Претходна страница|Сакриј|Горе|Доле|Смањи|Повећај|Примени|Држи за приказ|Округли|Волан|Тастер|Радња|Притисни дугме|Обриши|Откажи|Додељено|Заузето|Грешка|Поглед назад|Бочни погледи|Нормално|Обрнуто|Превуци мишем|Готово|Замућење|Размера|Врати поставке|Трка|Ручно|Потрошња|Потребно|Резервоар|Резерва|Круг|Само током вожње|Размаци|Укупни пласман|Електроника|Улазак у бокс|Мапа мотора|Кочење мотором|Светла|Брисачи|Мигавац|Ограничавач у боксу|Стратегија бокса|Додај гориво|Смеша|Без промене|Крило|Поправка|Каросерија|Вешање|Мотор|Приањање|Ваздух|Ветар|Подешавања возила|Укљ.|Искљ.|Смер вожње нагоре|Непрозирност мреже|Кривина|Лево|Десно|Укупно време|Размак|Камера|Профил|Калкулатор|Усправно|Извор|Званично|Померање|Боје класа важе само у сесијама са више класа.|Поглед је блокиран у електроници и стратегији бокса.|Напомена: исте тастере за MFD и поглед около себе|Трка (min) × 60 ÷ Квалификације / Најбољи (s) = Кругови|Кругови: Заокружи навише (+1: Ауто / Ручно)|Кругови × Потрошња (L/Круг) = Гориво (L) · Заокружи навише|Доступно ажурирање|Провери ажурирања|Провера…|Најновија верзија|Провера ажурирања није успела|GitHub издања|OverTake ажурирања|Празан ход пре старта|Подешавања|Језик|Висок контраст|Током вожње калкулатор је видљив само у квалификацијама.|Гејмпад",
-  uk="uk|Українська|Меню|Елементи|Клавіші|Макет|Пальне|Час|Позиція|Кола|Секундомір|Годинник ПК|Час сесії|Траса|Прилади|Педалі|Баланс гальм|Інвертувати зчеплення|Шини|Гальма|Тиск|Температура|Оптимум|Газ|Гальмо|Зчеплення|Найкраще|Останнє|Прогноз|КІЛ|Пальне/коло|БОКСИ|Тренування|Кваліфікація|Швидке коло|На час|Дрифт|Драг|Сесія|Поз.|Пілот|Авто|№|Час кола|Різниця|Уся траса|Класи|Кольори|Авто|Невідомий|М’які|Середні|Тверді|Дощові|Проміжні|Сухі|Радар|Таблиця|Затемнення|Мапа|Нерухома|Дальність|Поворот|Прозорість|Попередження|Повтор|Записувати|Сторінка|Наступна сторінка|Попередня сторінка|Сховати|Вгору|Вниз|Зменшити|Збільшити|Застосувати|Утримувати для показу|Кругле|Кермо|Клавіша|Дія|Натисніть кнопку|Очистити|Скасувати|Призначено|Вже зайнято|Помилка|Погляд назад|Погляд убік|Звичайно|Навпаки|Перетягнути мишею|Готово|Розмиття|Масштаб|Скинути|Перегони|Вручну|Витрата|Потрібно|Бак|Запас|Коло|Лише під час заїзду|Інтервали|Загальний залік|Електроніка|Піт-стоп|Карта двигуна|Гальмування двигуном|Фари|Склоочисники|Покажчик повороту|Обмежувач у боксах|Стратегія піт-стопу|Долити пальне|Склад шин|Без змін|Антикрило|Ремонт|Кузов|Підвіска|Двигун|Зчеплення|Повітря|Вітер|Налаштування авто|Увімк.|Вимк.|Напрямок руху вгорі|Непрозорість сітки|Поворот|Ліворуч|Праворуч|Загальний час|Інтервал|Камера|Профіль|Калькулятор|Вертикально|Джерело|Офіційно|Прокручування|Кольори класів діють лише в багатокласових сесіях.|Огляд заблоковано в електроніці та стратегії піт-стопу.|Примітка: одні й ті самі кнопки для MFD та огляду|Перегони (min) × 60 ÷ Кваліфікація / Найкраще (s) = Кола|Кола: Округлити вгору (+1: Авто / Вручну)|Кола × Витрата (L/Коло) = Пальне (L) · Округлити вгору|Доступне оновлення|Перевірити оновлення|Перевірка…|Актуальна версія|Не вдалося перевірити оновлення|Випуски GitHub|Оновлення OverTake|Холостий хід перед стартом|Налаштування|Мова|Висока контрастність|Під час їзди калькулятор видно лише у кваліфікації.|Геймпад",
-  ka="ka|ქართული|მენიუ|ელემენტები|ღილაკები|განლაგება|საწვავი|დროები|ადგილი|წრეები|წამზომი|კომპიუტერის საათი|სესიის დრო|ტრასა|მაჩვენებლები|პედლები|მუხრუჭების ბალანსი|გადაბმულობის შებრუნება|საბურავები|მუხრუჭები|წნევა|ტემპერატურა|მიზანი|გაზი|მუხრუჭი|გადაბმულობა|საუკეთესო|ბოლო|პროგნოზი|წრე|საწვავი/წრე|ბოქსი|ვარჯიში|კვალიფიკაცია|სწრაფი წრე|დროზე რბოლა|დრიფტი|აჩქარება|სესია|ადგილი|მძღოლი|მანქანა|№|წრის დრო|სხვაობა|მთელი ტრასა|კლასები|ფერები|ავტო|უცნობი|რბილი|საშუალო|მაგარი|წვიმის|გარდამავალი|მშრალი|რადარი|ცხრილი|ჩაბნელება|რუკა|ფიქსირებული|რადიუსი|მობრუნება|გამჭვირვალობა|გაფრთხილება|გამეორება|ჩაწერა|გვერდი|შემდეგი გვერდი|წინა გვერდი|დამალვა|ზემოთ|ქვემოთ|შემცირება|გაზრდა|გამოყენება|საჩვენებლად გეჭიროთ|მრგვალი|საჭე|ღილაკი|მოქმედება|დააჭირეთ ღილაკს|წაშლა|გაუქმება|მინიჭებულია|უკვე დაკავებულია|შეცდომა|უკან გახედვა|გვერდზე გახედვა|ჩვეულებრივი|შებრუნებული|მაუსით გადატანა|მზადაა|დაბინდვა|მასშტაბი|აღდგენა|რბოლა|ხელით|ხარჯი|საჭიროა|ავზი|მარაგი|წრე|მხოლოდ პირდაპირ ეთერში|ინტერვალები|საერთო შედეგები|ელექტრონიკა|პიტსტოპი|ძრავის რუკა|ძრავით დამუხრუჭება|ფარები|მინასაწმენდები|მოსახვევის სიგნალი|პიტის შემზღუდველი|პიტის სტრატეგია|დასამატებელი საწვავი|ნაერთი|უცვლელად|ფრთა|შეკეთება|ძარა|საკიდარი|ძრავა|მოჭიდება|ჰაერი|ქარი|მანქანის პარამეტრები|ჩართ.|გამორთ.|მოძრაობის მიმართულება ზემოთ|ბადის გაუმჭვირვალობა|მოსახვევი|მარცხნივ|მარჯვნივ|საერთო დრო|ინტერვალი|კამერა|პროფილი|კალკულატორი|ვერტიკალურად|წყარო|ოფიციალური|გადახვევა|კლასების ფერები მხოლოდ მრავალკლასიან სესიებში მოქმედებს.|ხედვის მართვა დაბლოკილია ელექტრონიკისა და პიტის სტრატეგიის გვერდებზე.|შენიშვნა: ერთი და იგივე ღილაკები MFD-სა და გარშემო მოხედვისთვის|რბოლა (min) × 60 ÷ კვალიფიკაცია / საუკეთესო (s) = წრეები|წრეები: დამრგვალება ზემოთ (+1: ავტო / ხელით)|წრეები × ხარჯი (L/წრე) = საწვავი (L) · დამრგვალება ზემოთ|განახლება ხელმისაწვდომია|განახლებების შემოწმება|მოწმდება…|უახლესი ვერსია|განახლებების შემოწმება ვერ მოხერხდა|GitHub-ის გამოშვებები|OverTake-ის განახლებები|უქმი სვლა სტარტამდე|პარამეტრები|ენა|მაღალი კონტრასტი|მართვისას კალკულატორი მხოლოდ კვალიფიკაციის დროს ჩანს.|გეიმპადი",
-  hy="hy|Հայերեն|Մենյու|Տարրեր|Ստեղներ|Դասավորություն|Վառելիք|Ժամանակներ|Դիրք|Շրջաններ|Վայրկյանաչափ|Համակարգչի ժամ|Փուլի ժամանակ|Ուղեգիծ|Սարքեր|Ոտնակներ|Արգելակների բալանս|Շրջել կցորդիչը|Անվադողեր|Արգելակներ|Ճնշում|Ջերմաստիճան|Նպատակ|Գազ|Արգելակ|Կցորդիչ|Լավագույն|Վերջին|Կանխատեսում|ՇՐՋ.|Վառել./շրջ.|ԲՈՔՍ|Մարզում|Որակավորում|Արագ շրջան|Ժամանակով|Դրիֆթ|Արագացում|Սեսիա|Տեղ|Վարորդ|Մեքենա|Հմ.|Շրջանի ժամանակ|Տարբերություն|Ամբողջ ուղեգիծը|Դասեր|Գույներ|Ավտո|Անհայտ|Փափուկ|Միջին|Կոշտ|Անձրևային|Անցումային|Չոր|Ռադար|Աղյուսակ|Մգացում|Քարտեզ|Անշարժ|Շառավիղ|Պտույտ|Թափանցիկություն|Զգուշացում|Կրկնություն|Գրանցել|Էջ|Հաջորդ էջը|Նախորդ էջը|Թաքցնել|Վերև|Ներքև|Նվազեցնել|Ավելացնել|Կիրառել|Սեղմած պահել ցուցադրելու համար|Կլոր|Ղեկ|Ստեղն|Գործողություն|Սեղմեք կոճակը|Ջնջել|Չեղարկել|Նշանակված է|Արդեն զբաղված է|Սխալ|Հետ նայել|Կողային տեսք|Սովորական|Հակառակ|Տեղափոխել մկնիկով|Պատրաստ է|Լղոզում|Մասշտաբ|Վերակայել|Մրցավազք|Ձեռքով|Ծախս|Պահանջվում է|Բաք|Պահուստ|Շրջան|Միայն ընթացիկ մրցման ժամանակ|Միջակայքեր|Ընդհանուր|Էլեկտրոնիկա|Կանգառ|Շարժիչի քարտեզ|Շարժիչով արգելակում|Լույսեր|Ապակեմաքրիչներ|Թարթիչ|Արագության սահմանափակիչ|Կանգառի ռազմավարություն|Ավելացնել վառելիք|Խառնուրդ|Առանց փոփոխության|Թև|Վերանորոգում|Թափք|Կախոց|Շարժիչ|Կպչունություն|Օդ|Քամի|Մեքենայի կարգավորումներ|Միաց.|Անջ.|Շարժման ուղղությունը վերև|Ցանցի անթափանցություն|Շրջադարձ|Ձախ|Աջ|Ընդհանուր ժամանակ|Միջակայք|Տեսախցիկ|Պրոֆիլ|Հաշվիչ|Ուղղահայաց|Աղբյուր|Պաշտոնական|Ոլորում|Դասերի գույները գործում են միայն բազմադաս սեսիաներում։|Տեսադաշտն արգելափակված է էլեկտրոնիկայի և փիթ ռազմավարության էջերում։|Ծանոթություն. նույն կոճակները MFD-ի և շուրջը նայելու համար|Մրցավազք (min) × 60 ÷ Որակավորում / Լավագույն (s) = Շրջաններ|Շրջաններ: Կլորացնել դեպի վեր (+1: Ավտո / Ձեռքով)|Շրջաններ × Ծախս (L/Շրջան) = Վառելիք (L) · Կլորացնել դեպի վեր|Թարմացումը հասանելի է|Ստուգել թարմացումները|Ստուգվում է…|Վերջին տարբերակ|Չհաջողվեց ստուգել թարմացումները|GitHub թողարկումներ|OverTake թարմացումներ|Պարապ ընթացք մեկնարկից առաջ|Կարգավորումներ|Լեզու|Բարձր հակադրություն|Վարելիս հաշվիչը երևում է միայն որակավորման փուլում։|Գեյմփադ",
+  az="az|Azərbaycanca|Menyu|Elementlər|Düymələr|Düzülüş|Yanacaq|Vaxtlar|Mövqe|Dövrələr|Saniyəölçən|Kompüter saatı|Sessiya vaxtı|Tras|Cihazlar|Pedallar|Əyləc balansı|İlişməni tərsinə çevir|Şinlər|Əyləclər|Təzyiq|Temperatur|Hədəf|Qaz|Əyləc|İlişmə|Ən yaxşı|Son|Proqnoz|DÖV.|Yanacaq/dövrə|PİT|Məşq|Təsnifat|Sürətli dövrə|Vaxta qarşı|Drift|Sürətlənmə|Sessiya|Yer|Sürücü|Avtomobil|№|Dövrə vaxtı|Fərq|Bütün tras|Siniflər|Rənglər|Avtomatik|Naməlum|Yumşaq|Orta|Sərt|Yağış|Keçid|Quru|Radar|Sıralama|Qaraltma|Xəritə|Sabit|Məsafə|Döndərmə|Şəffaflıq|Xəbərdarlıq|Təkrar|Yaz|Səhifə|Növbəti səhifə|Əvvəlki səhifə|Gizlət|Yuxarı|Aşağı|Azalt|Artır|Tətbiq et|Göstərmək üçün basılı saxla|Dairəvi|Sükan|Düymə|Əməl|Düyməni basın|Sil|Ləğv et|Təyin edildi|Artıq istifadə olunur|Xəta|Arxaya baxış|Yan görünüş|Normal|Əksinə|Siçanla sürüşdür|Hazır|Bulanıqlıq|Miqyas|Sıfırla|Yarış|Əl ilə|Sərfiyyat|Tələb olunur|Çən|Ehtiyat|Dövrə|Yalnız canlı sessiyada|Fərqlər|Ümumi sıralama|Elektronika|Pit-stop|Mühərrik xəritəsi|Mühərrik əyləci|İşıqlar|Şüşəsilənlər|Dönmə işığı|Pit məhdudlaşdırıcısı|Pit strategiyası|Əlavə yanacaq|Qarışıq|Dəyişmədən|Qanad|Təmir|Kuzov|Asqı|Mühərrik|Yol tutumu|Hava|Külək|Avtomobil ayarları|Açıq|Bağlı|Hərəkət istiqaməti yuxarı|Torun qeyri-şəffaflığı|Döngə|Sol|Sağ|Ümumi vaxt|Ara fərqi|Kamera|Profil|Kalkulyator|Şaquli|Mənbə|Rəsmi|Sürüşdür|Sinif rəngləri yalnız çoxsinifli sessiyalarda işləyir.|Elektronika və pit strategiyasında kamera bloklanır.|Qeyd: MFD və ətrafa baxış üçün eyni düymələrdən istifadə|Yarış (min) × 60 ÷ Təsnifat / Ən yaxşı (s) = Dövrələr|Dövrələr: Yuxarı yuvarlaqlaşdır (+1: Avtomatik / Əl ilə)|Dövrələr × Sərfiyyat (L/Dövrə) = Yanacaq (L) · Yuxarı yuvarlaqlaşdır|Yeniləmə mövcuddur|Yeniləmələri yoxla|Yoxlanılır…|Son versiyadır|Yeniləmə yoxlanmadı|GitHub buraxılışları|OverTake yeniləmələri|Startdan əvvəl boş işləmə|Parametrlər|Dil|Yüksək kontrast|Trasda kalkulyator yalnız sıralama turunda görünür.|Geympad|Profillər|Cari düzülüşü saxla|Yeni kimi saxla|Qısa ad daxil edin.|Ad artıq istifadə olunur.|Sil|Üzərinə yaz|Bu maşına tətbiq et|MyHud düzülüşünü bərpa et|Yeni maşınlar üçün standart et|Yeni maşınlar|Turbo təzyiqi|FFB gücü|Saxlanıldı|Tətbiq edildi",
+  bs="bs|Bosanski|Meni|Elementi|Prečice|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računara|Vrijeme sesije|Staza|Instrumenti|Pedale|Balans kočnica|Obrni kvačilo|Gume|Kočnice|Pritisak|Temperatura|Cilj|Gas|Kočnica|Kvačilo|Najbolji|Zadnji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Automobil|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prijelazne|Suhe|Radar|Poredak|Zatamnjenje|Mapa|Fiksna|Domet|Rotacija|Prozirnost|Upozorenje|Snimak|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Tipka|Radnja|Pritisni dugme|Obriši|Otkaži|Dodijeljeno|Zauzeto|Greška|Pogled nazad|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Razmjera|Vrati postavke|Utrka|Ručno|Potrošnja|Potrebno|Rezervoar|Rezerva|Krug|Samo tokom vožnje|Razmaci|Ukupni poredak|Elektronika|Ulazak u boks|Mapa motora|Kočenje motorom|Svjetla|Brisači|Žmigavac|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smjesa|Bez promjene|Krilo|Popravka|Karoserija|Ovjes|Motor|Prianjanje|Zrak|Vjetar|Postavke vozila|Uklj.|Isklj.|Smjer vožnje prema gore|Neprozirnost mreže|Zavoj|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Okomito|Izvor|Službeno|Pomicanje|Boje klasa vrijede samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: ista tipka za MFD i pogled oko sebe|Utrka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u leru prije starta|Postavke|Jezik|Visoki kontrast|Tokom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad|Profili|Sačuvaj trenutni raspored|Sačuvaj kao novi|Unesite kratko ime.|Ime već postoji.|Obriši|Prepiši|Primijeni na ovaj auto|Vrati zadani raspored MyHud|Postavi kao zadano za nova vozila|Nova vozila|Pritisak turbine|Jačina FFB-a|Sačuvano|Primijenjeno",
+  ca="ca|Català|Menú|Elements|Tecles|Disposició|Combustible|Temps|Posició|Voltes|Cronòmetre|Rellotge del PC|Temps de sessió|Pista|Indicadors|Pedals|Repartiment de frenada|Inverteix l’embragatge|Pneumàtics|Frens|Pressió|Temperatura|Objectiu|Accelerador|Fre|Embragatge|Millor|Última|Previsió|VLT.|Comb./volta|BOXES|Entrenaments|Classificació|Volta ràpida|Contrarellotge|Derrapatge|Acceleració|Sessió|Pos.|Pilot|Cotxe|Núm.|Temps de volta|Diferència|Circuit sencer|Classes|Colors|Auto|Desconeguda|Tous|Mitjans|Durs|Pluja|Intermedis|Sec|Radar|Classificació|Enfosquiment|Mapa|Fix|Abast|Rotació|Transparència|Avís|Repetició|Enregistra|Pàgina|Pàgina següent|Pàgina anterior|Amaga|Amunt|Avall|Redueix|Augmenta|Aplica|Mantén premut per mostrar|Rodó|Volant|Tecla|Acció|Prem un botó|Esborra|Cancel·la|Assignat|Ja en ús|Error|Mira enrere|Vistes laterals|Normal|Invertit|Arrossega amb el ratolí|Fet|Desenfocament|Escala|Restableix|Cursa|Manual|Consum|Necessari|Dipòsit|Reserva|Volta|Només en directe|Diferències|General|Electrònica|Aturada a boxes|Mapa del motor|Fre motor|Llums|Eixugaparabrises|Intermitent|Limitador de boxes|Estratègia de boxes|Combustible per afegir|Compost|Sense canvis|Aleró|Reparació|Carrosseria|Suspensió|Motor|Adherència|Aire|Vent|Ajustos del cotxe|Sí|No|Sentit de la marxa amunt|Opacitat de la graella|Corba|Esquerra|Dreta|Temps total|Interval|Càmera|Perfil|Calculadora|Vertical|Font|Oficial|Desplaçament|Els colors de classe només s’apliquen en sessions multiclasse.|La vista es bloqueja a Electrònica i Estratègia de boxes.|Nota: els mateixos botons per a l'MFD i per mirar al voltant|Cursa (min) × 60 ÷ Classificació / Millor (s) = Voltes|Voltes: Arrodoneix a l’alça (+1: Auto / Manual)|Voltes × Consum (L/Volta) = Combustible (L) · Arrodoneix a l’alça|Actualització disponible|Cerca actualitzacions|Comprovant…|Versió actual|No s’han pogut cercar actualitzacions|Versions de GitHub|Actualitzacions d’OverTake|Ralentí abans de la sortida|Configuració|Idioma|Contrast alt|A pista, la calculadora només es mostra durant la classificació.|Comandament|Preajustos|Desa la disposició actual|Desa com a nou|Escriu un nom curt.|Nom ja utilitzat.|Suprimeix|Sobreescriu|Aplica a aquest cotxe|Restaura la disposició de MyHud|Usa per defecte en cotxes nous|Cotxes nous|Pressió del turbo|Guany de FFB|Desat|Aplicat",
+  cs="cs|Čeština|Menu|Prvky|Zkratky|Rozložení|Palivo|Časy|Pozice|Kola|Stopky|Hodiny PC|Čas relace|Trať|Přístroje|Pedály|Rozložení brzdné síly|Obrátit spojku|Pneumatiky|Brzdy|Tlak|Teplota|Cíl|Plyn|Brzda|Spojka|Nejlepší|Poslední|Odhad|KOLA|Palivo/kolo|BOX|Trénink|Kvalifikace|Rychlé kolo|Časovka|Drift|Sprint|Relace|Poz.|Jezdec|Vůz|Č.|Čas kola|Rozdíl|Celá trať|Třídy|Barvy|Auto|Neznámá|Měkké|Střední|Tvrdé|Do deště|Přechodné|Suché|Radar|Pořadí|Ztmavení|Mapa|Pevná|Dosah|Otočení|Průhlednost|Výstraha|Záznam|Uložit|Strana|Další strana|Předchozí strana|Skrýt|Nahoru|Dolů|Snížit|Zvýšit|Použít|Zobrazit při podržení|Kulatý|Volant|Klávesa|Funkce|Stiskni tlačítko|Smazat|Zrušit|Přiřazeno|Již obsazeno|Chyba|Pohled dozadu|Pohled do stran|Normálně|Obráceně|Přesouvat myší|Hotovo|Rozmazání|Měřítko|Obnovit|Závod|Ručně|Spotřeba|Potřebné palivo|Nádrž|Rezerva|Kolo|Pouze během jízdy|Odstupy|Celkové pořadí|Elektronika|Zastávka v boxech|Mapa motoru|Brzdění motorem|Světla|Stěrače|Směrovka|Omezovač v boxech|Strategie boxů|Doplnit palivo|Směs|Beze změny|Křídlo|Oprava|Karoserie|Zavěšení|Motor|Přilnavost|Vzduch|Vítr|Nastavení vozu|Zap.|Vyp.|Směr jízdy nahoru|Krytí mřížky|Zatáčka|Vlevo|Vpravo|Celkový čas|Odstup|Kamera|Profil|Kalkulačka|Svisle|Zdroj|Oficiální|Posun|Barvy tříd platí pouze v relacích s více třídami.|Pohled je blokován v elektronice a strategii boxů.|Poznámka: stejná tlačítka pro MFD a rozhlížení|Závod (min) × 60 ÷ Kvalifikace / Nejlepší (s) = Kola|Kola: Zaokrouhli nahoru (+1: Auto / Ručně)|Kola × Spotřeba (L/Kolo) = Palivo (L) · Zaokrouhli nahoru|Dostupná aktualizace|Zkontrolovat aktualizace|Kontrola…|Aktuální verze|Kontrola aktualizací selhala|Vydání na GitHubu|Aktualizace na OverTake|Volnoběh před startem|Nastavení|Jazyk|Vysoký kontrast|Za jízdy je kalkulačka vidět pouze v kvalifikaci.|Gamepad|Předvolby|Uložit aktuální rozložení|Uložit jako novou|Zadejte krátký název.|Název již existuje.|Smazat|Přepsat|Použít pro tento vůz|Obnovit výchozí rozložení MyHud|Nastavit jako výchozí pro nové vozy|Nové vozy|Plnicí tlak|Síla FFB|Uloženo|Použito",
+  cnr="cnr|Crnogorski|Meni|Elementi|Prečice|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računara|Vrijeme sesije|Staza|Instrumenti|Pedale|Balans kočnica|Obrni kvačilo|Gume|Kočnice|Pritisak|Temperatura|Cilj|Gas|Kočnica|Kvačilo|Najbolji|Posljednji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Auto|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prelazne|Suve|Radar|Plasman|Zatamnjenje|Mapa|Fiksna|Domet|Rotacija|Providnost|Upozorenje|Snimak|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Taster|Radnja|Pritisni dugme|Obriši|Otkaži|Dodijeljeno|Zauzeto|Greška|Pogled nazad|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Razmjera|Vrati postavke|Trka|Ručno|Potrošnja|Potrebno|Rezervoar|Rezerva|Krug|Samo tokom vožnje|Razmaci|Ukupni plasman|Elektronika|Ulazak u boks|Mapa motora|Kočenje motorom|Svjetla|Brisači|Žmigavac|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smješa|Bez promjene|Krilo|Popravka|Karoserija|Vješanje|Motor|Prianjanje|Vazduh|Vjetar|Podešavanja vozila|Uklj.|Isklj.|Smjer vožnje nagore|Neprozirnost mreže|Krivina|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Uspravno|Izvor|Zvanično|Pomjeranje|Boje klasa važe samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: ista tipka za MFD i pogled oko sebe|Trka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u leru prije starta|Podešavanja|Jezik|Visoki kontrast|Tokom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad|Profili|Sačuvaj trenutni raspored|Sačuvaj kao novi|Unesite kratko ime.|Ime već postoji.|Obriši|Prepiši|Primijeni na ovaj auto|Vrati početni raspored MyHud|Postavi kao podrazumijevano za nova vozila|Nova vozila|Pritisak turbine|Jačina FFB-a|Sačuvano|Primijenjeno",
+  da="da|Dansk|Menu|Paneler|Genveje|Layout|Brændstof|Tider|Placering|Omgange|Stopur|PC-ur|Sessionsur|Bane|Instrumenter|Pedaler|Bremsebalance|Vend kobling|Dæk|Bremser|Tryk|Temperatur|Mål|Gas|Bremse|Kobling|Bedste|Seneste|Prognose|OMG.|Brændstof/omg.|PIT|Træning|Kvalifikation|Hurtig omgang|Tidskørsel|Drift|Dragrace|Session|Plac.|Kører|Bil|Nr.|Omgangstid|Forskel|Hele banen|Klasser|Farver|Auto|Ukendt|Bløde|Mellem|Hårde|Regn|Overgang|Tørt|Radar|Stilling|Dæmpning|Kort|Fast|Rækkevidde|Rotation|Gennemsigtighed|Advarsel|Genafspilning|Optag|Side|Næste side|Forrige side|Skjul|Op|Ned|Sænk|Øg|Anvend|Hold nede for at vise|Rundt|Rat|Tast|Handling|Tryk på en knap|Ryd|Annuller|Tildelt|Allerede i brug|Fejl|Se bagud|Sideblik|Normal|Omvendt|Træk med musen|Færdig|Sløring|Skala|Nulstil|Løb|Manuelt|Forbrug|Behov|Tank|Reserve|Omgang|Kun under kørsel|Afstande|Samlet|Elektronik|Pitstop|Motorprogram|Motorbremse|Lys|Viskere|Blinklys|Pitbegrænser|Pitstrategi|Påfyld brændstof|Gummiblanding|Intet skift|Vinge|Reparation|Karrosseri|Affjedring|Motor|Vejgreb|Luft|Vind|Bilindstillinger|Til|Fra|Kørselsretning opad|Gitterets opacitet|Sving|Venstre|Højre|Samlet tid|Interval|Kamera|Profil|Beregner|Lodret|Kilde|Officiel|Rul|Klassefarver gælder kun i sessioner med flere klasser.|Kameraet er låst i Elektronik og Pitstrategi.|Bemærk: samme knapper til MFD og til at se sig omkring|Løb (min) × 60 ÷ Kvalifikation / Bedste (s) = Omgange|Omgange: Rund op (+1: Auto / Manuelt)|Omgange × Forbrug (L/Omgang) = Brændstof (L) · Rund op|Opdatering tilgængelig|Søg efter opdateringer|Søger…|Opdateret|Kunne ikke søge efter opdateringer|GitHub-udgivelser|OverTake-opdateringer|Tomgang før start|Indstillinger|Sprog|Høj kontrast|Under kørsel vises beregneren kun i kvalifikationen.|Gamepad|Profiler|Gem aktuelt layout|Gem som ny|Angiv et kort navn.|Navnet er i brug.|Slet|Overskriv|Anvend på denne bil|Gendan MyHud-standard|Brug som standard for nye biler|Nye biler|Ladetryk|FFB-styrke|Gemt|Anvendt",
+  de="de|Deutsch|Menü|Elemente|Belegung|Layout|Kraftstoff|Zeiten|Position|Runden|Stoppuhr|PC-Uhr|Sitzungszeit|Strecke|Instrumente|Pedale|Bremsbalance|Kupplung umkehren|Reifen|Bremsen|Druck|Temperatur|Sollwert|Gas|Bremse|Kupplung|Beste|Letzte|Prognose|RD.|Sprit/Runde|BOX|Training|Qualifikation|Schnelle Runde|Zeitfahren|Drift|Sprint|Sitzung|Pos.|Fahrer|Fahrzeug|Nr.|Rundenzeit|Delta|Ganze Strecke|Klassen|Farben|Auto|Unbekannt|Weich|Mittel|Hart|Regen|Intermediates|Trocken|Radar|Rangliste|Abdunklung|Karte|Fixiert|Reichweite|Drehung|Transparenz|Warnung|Wiederholung|Aufzeichnen|Seite|Nächste Seite|Vorherige Seite|Ausblenden|Hoch|Runter|Verringern|Erhöhen|Übernehmen|Zum Anzeigen halten|Rund|Lenkrad|Taste|Aktion|Taste drücken|Löschen|Abbrechen|Zugewiesen|Schon belegt|Fehler|Rückblick|Seitenblick|Normal|Umgekehrt|Mit der Maus ziehen|Fertig|Unschärfe|Skalierung|Zurücksetzen|Rennen|Manuell|Verbrauch|Bedarf|Tank|Reserve|Runde|Nur im Livebetrieb|Abstände|Gesamtwertung|Elektronik|Boxenstopp|Motorkennfeld|Motorbremse|Licht|Scheibenwischer|Blinker|Boxenbegrenzer|Boxenstrategie|Nachtanken|Mischung|Kein Wechsel|Flügel|Reparatur|Karosserie|Aufhängung|Motor|Haftung|Luft|Wind|Fahrzeugeinstellungen|Ein|Aus|Fahrtrichtung oben|Gitterdeckkraft|Kurve|Links|Rechts|Gesamtzeit|Abstand|Kamera|Profil|Rechner|Vertikal|Quelle|Offiziell|Scrollen|Klassenfarben gelten nur in Multiclass-Sitzungen.|Die Blicksteuerung ist in Elektronik und Boxenstrategie gesperrt.|Hinweis: dieselben Tasten für MFD und Umschauen|Rennen (min) × 60 ÷ Qualifikation / Beste (s) = Runden|Runden: Aufrunden (+1: Auto / Manuell)|Runden × Verbrauch (L/Runde) = Kraftstoff (L) · Aufrunden|Update verfügbar|Nach Updates suchen|Suche läuft…|Auf dem neuesten Stand|Updatesuche fehlgeschlagen|GitHub-Releases öffnen|OverTake-Updates öffnen|Leerlauf vor dem Start|Einstellungen|Sprache|Hoher Kontrast|Während der Fahrt ist der Rechner nur im Qualifying sichtbar.|Gamepad|Vorlagen|Aktuelles Layout speichern|Neu speichern|Kurzen Namen eingeben.|Name bereits vergeben.|Löschen|Überschreiben|Für dieses Auto übernehmen|MyHud-Standard wiederherstellen|Als Standard für neue Autos festlegen|Neue Autos|Ladedruck|FFB-Stärke|Gespeichert|Übernommen",
+  et="et|Eesti|Menüü|Vidinad|Klahvid|Paigutus|Kütus|Ajad|Koht|Ringid|Stopper|Arvuti kell|Sessiooni aeg|Rada|Näidikud|Pedaalid|Piduritasakaal|Pööra sidur ümber|Rehvid|Pidurid|Rõhk|Temperatuur|Siht|Gaas|Pidur|Sidur|Parim|Viimane|Prognoos|RING|Kütus/ring|BOKS|Treening|Kvalifikatsioon|Kiire ring|Ajasõit|Drift|Kiirendus|Sessioon|Koht|Sõitja|Auto|Nr|Ringiaeg|Vahe|Kogu rada|Klassid|Värvid|Auto|Teadmata|Pehmed|Keskmised|Kõvad|Vihm|Vahepealsed|Kuiv|Radar|Edetabel|Tumendus|Kaart|Fikseeritud|Ulatus|Pööramine|Läbipaistvus|Hoiatus|Kordus|Salvesta|Leht|Järgmine leht|Eelmine leht|Peida|Üles|Alla|Vähenda|Suurenda|Rakenda|Hoidke kuvamiseks all|Ümmargune|Rool|Klahv|Tegevus|Vajuta nuppu|Kustuta|Loobu|Määratud|Juba kasutusel|Viga|Vaade taha|Külgvaated|Tavaline|Vastupidi|Lohista hiirega|Valmis|Hägusus|Mõõtkava|Lähtesta|Võistlus|Käsitsi|Kütusekulu|Vaja|Paak|Varu|Ring|Ainult sõidu ajal|Vahed|Üldarvestus|Elektroonika|Boksipeatus|Mootori kaart|Mootoripidur|Tuled|Kojamehed|Suunatuli|Boksipiiraja|Boksistrateegia|Lisa kütust|Rehvisegu|Ei vaheta|Tiib|Remont|Kere|Vedrustus|Mootor|Pidamine|Õhk|Tuul|Auto seaded|Sees|Väljas|Sõidusuund üles|Ruudustiku läbipaistmatus|Kurv|Vasak|Parem|Koguaeg|Vahe|Kaamera|Profiil|Kalkulaator|Vertikaalne|Allikas|Ametlik|Kerimine|Klassivärvid kehtivad ainult mitme klassiga sessioonides.|Vaate juhtimine on elektroonika ja boksistrateegia lehel blokeeritud.|Märkus: samad nupud MFD jaoks ja ringivaatamiseks|Võistlus (min) × 60 ÷ Kvalifikatsioon / Parim (s) = Ringid|Ringid: Ümarda üles (+1: Auto / Käsitsi)|Ringid × Kütusekulu (L/Ring) = Kütus (L) · Ümarda üles|Uuendus saadaval|Otsi uuendusi|Kontrollimine…|Uusim versioon|Uuenduste kontroll nurjus|GitHubi väljalasked|OverTake’i uuendused|Tühikäik enne starti|Seaded|Keel|Suur kontrastsus|Sõidu ajal on kalkulaator nähtav ainult kvalifikatsioonis.|Gamepad|Profiilid|Salvesta praegune paigutus|Salvesta uuena|Sisesta lühike nimi.|Nimi on juba kasutusel.|Kustuta|Kirjuta üle|Rakenda sellele autole|Taasta MyHudi vaikepaigutus|Määra uute autode vaikepaigutuseks|Uued autod|Ülelaaderõhk|FFB tugevus|Salvestatud|Rakendatud",
+  en="en|English|Menu|Widgets|Bindings|Layout|Fuel|Timing|Position|Laps|Stopwatch|PC clock|Session clock|Track|Gauges|Pedals|Brake bias|Invert clutch|Tyres|Brakes|Pressure|Temperature|Target|Throttle|Brake|Clutch|BEST|LAST|PRED|LAPS|Fuel/Lap|PIT|PRACTICE|QUALIFYING|HOTLAP|TIME ATTACK|DRIFT|DRAG|SESSION|POS.|DRIVER NAME|CAR|NO.|LAP TIME|Delta|Full track|Classes|Colours|Auto|Unknown|Soft|Medium|Hard|Wet|Intermediate|Dry|Radar|Standings|Dimming|Map|Fixed|Range|Rotation|Transparency|Warning|Replay|Record|Page|Next page|Previous page|Hide|Up|Down|Decrease|Increase|Apply|Hold to show|Round|Wheel|Key|Action|Press a button|Clear|Cancel|Assigned|Already used|Error|Look back|Side views|Normal|Reversed|Drag with mouse|Done|Blur|Scale|Reset|Race|Manual|Consumption|Required|Tank|Reserve|Lap|Live session only|Relative|Overall|Car electronics|Pit stop|Engine map|Engine brake|Lights|Wipers|Indicator|Pit limiter|Pit strategy|Fuel to add|Compound|No change|Wing|Repair|Bodywork|Suspension|Engine|Grip|Air|Wind|Car settings|ON|OFF|Direction of travel up|Grid opacity|Turn|Left|Right|Total time|Interval|Camera|Profile|Calculator|Vertical|Source|Official|Scroll|Map class colours only apply in multiclass sessions.|Looking around is blocked in Electronics and Pit Strategy.|Shared MFD and camera buttons|Race duration ÷ fastest qualifying lap (same time units).|Round laps up (+1 lap if enabled).|Laps × fuel per lap; round litres up.|Update available|Check for updates|Checking…|Up to date|Could not check for updates|Open GitHub Releases|Open OverTake Updates|Idling before the start|Settings|Language|High contrast|While driving, the calculator is visible only during qualifying.|Gamepad|Presets|Save current layout|Save as new|Enter a short name.|Name already in use.|Delete|Overwrite|Apply to this car|Restore MyHud default|Set as default for new cars|New cars|Turbo Boost|FFB Gain|Saved|Applied",
+  es="es|Español|Menú|Elementos|Teclas|Diseño|Combustible|Tiempos|Posición|Vueltas|Cronómetro|Reloj del PC|Tiempo de sesión|Pista|Indicadores|Pedales|Reparto de frenada|Invertir embrague|Neumáticos|Frenos|Presión|Temperatura|Objetivo|Acelerador|Freno|Embrague|Mejor|Última|Previsión|VTS|Comb./vuelta|BOXES|Práctica|Clasificación|Vuelta rápida|Contrarreloj|Derrape|Aceleración|Sesión|Pos.|Piloto|Coche|N.º|Tiempo de vuelta|Diferencia|Circuito completo|Clases|Colores|Auto|Desconocida|Blandos|Medios|Duros|Lluvia|Intermedios|Seco|Radar|Clasificación|Oscurecimiento|Mapa|Fijo|Alcance|Rotación|Transparencia|Alerta|Repetición|Grabar|Página|Página siguiente|Página anterior|Ocultar|Arriba|Abajo|Reducir|Aumentar|Aplicar|Mantener para mostrar|Redondo|Volante|Tecla|Acción|Pulsa un botón|Borrar|Cancelar|Asignado|Ya en uso|Error|Mirar atrás|Vistas laterales|Normal|Invertido|Arrastrar con el ratón|Listo|Desenfoque|Escala|Restablecer|Carrera|Manual|Consumo|Necesario|Depósito|Reserva|Vuelta|Solo en directo|Diferencias|General|Electrónica|Parada en boxes|Mapa motor|Freno motor|Luces|Limpiaparabrisas|Intermitente|Limitador de boxes|Estrategia de boxes|Combustible a añadir|Compuesto|Sin cambio|Alerón|Reparación|Carrocería|Suspensión|Motor|Agarre|Aire|Viento|Ajustes del coche|Sí|No|Sentido de marcha arriba|Opacidad de la cuadrícula|Curva|Izquierda|Derecha|Tiempo total|Intervalo|Cámara|Perfil|Calculadora|Vertical|Fuente|Oficial|Desplazar|Los colores de clase solo se aplican en sesiones multiclase.|La vista se bloquea en Electrónica y Estrategia de boxes.|Nota: los mismos botones para el MFD y para mirar alrededor|Carrera (min) × 60 ÷ Clasificación / Mejor (s) = Vueltas|Vueltas: Redondear hacia arriba (+1: Auto / Manual)|Vueltas × Consumo (L/Vuelta) = Combustible (L) · Redondear hacia arriba|Actualización disponible|Buscar actualizaciones|Comprobando…|Versión actualizada|No se pudieron buscar actualizaciones|Versiones de GitHub|Actualizaciones de OverTake|Ralentí antes de la salida|Ajustes|Idioma|Alto contraste|En pista, la calculadora solo se muestra durante la clasificación.|Mando|Preajustes|Guardar diseño actual|Guardar como nuevo|Escribe un nombre corto.|Nombre ya utilizado.|Eliminar|Sobrescribir|Aplicar a este coche|Restaurar el diseño de MyHud|Usar por defecto en coches nuevos|Coches nuevos|Presión del turbo|Ganancia del FFB|Guardado|Aplicado",
+  fr="fr|Français|Menu|Éléments|Touches|Disposition|Carburant|Chronos|Position|Tours|Chronomètre|Horloge du PC|Temps de session|Piste|Compteurs|Pédales|Répartition de freinage|Inverser l’embrayage|Pneus|Freins|Pression|Température|Cible|Accélérateur|Frein|Embrayage|Meilleur|Dernier|Prévision|TRS|Carb./tour|STANDS|Essais|Qualifications|Tour rapide|Contre-la-montre|Drift|Accélération|Session|Pos.|Pilote|Voiture|N°|Temps au tour|Écart|Circuit entier|Catégories|Couleurs|Auto|Inconnue|Tendres|Médiums|Durs|Pluie|Intermédiaires|Sec|Radar|Classement|Assombrissement|Carte|Fixe|Portée|Rotation|Transparence|Alerte|Rediffusion|Enregistrer|Page|Page suivante|Page précédente|Masquer|Haut|Bas|Diminuer|Augmenter|Appliquer|Maintenir pour afficher|Rond|Volant|Touche|Action|Appuyez sur une touche|Effacer|Annuler|Attribué|Déjà utilisé|Erreur|Vue arrière|Vues latérales|Normal|Inversé|Déplacer à la souris|Terminé|Flou|Échelle|Réinitialiser|Course|Manuel|Consommation|Besoin|Réservoir|Réserve|Tour|En direct uniquement|Écarts|Général|Électronique|Arrêt aux stands|Cartographie moteur|Frein moteur|Feux|Essuie-glaces|Clignotant|Limiteur des stands|Stratégie d’arrêt|Carburant à ajouter|Gomme|Sans changement|Aileron|Réparation|Carrosserie|Suspension|Moteur|Adhérence|Air|Vent|Réglages de la voiture|Activé|Désactivé|Sens de marche en haut|Opacité de la grille|Virage|Gauche|Droite|Temps total|Intervalle|Caméra|Profil|Calculateur|Vertical|Source|Officiel|Défilement|Les couleurs de classe ne s’appliquent qu’aux sessions multiclasses.| Le regard est bloqué dans Électronique et Stratégie des stands.|Remarque : mêmes boutons pour le MFD et pour regarder autour|Course (min) × 60 ÷ Qualifications / Meilleur (s) = Tours|Tours: Arrondir au supérieur (+1: Auto / Manuel)|Tours × Consommation (L/Tour) = Carburant (L) · Arrondir au supérieur|Mise à jour disponible|Rechercher des mises à jour|Vérification…|À jour|Échec de la recherche de mises à jour|Versions GitHub|Mises à jour OverTake|Ralenti avant le départ|Réglages|Langue|Contraste élevé|En piste, la calculatrice ne s’affiche que pendant les qualifications.|Manette|Préréglages|Enregistrer la disposition actuelle|Créer|Saisissez un nom court.|Nom déjà utilisé.|Supprimer|Écraser|Appliquer à cette voiture|Rétablir les réglages MyHud|Utiliser par défaut pour les nouvelles voitures|Nouvelles voitures|Pression du turbo|Gain du FFB|Enregistré|Appliqué",
+  ga="ga|Gaeilge|Roghchlár|Giuirléidí|Eochracha|Leagan amach|Breosla|Amanna|Suíomh|Ciorcaid|Staduaireadóir|Clog an ríomhaire|Clog an tseisiúin|Rian|Méadair|Troitheáin|Cothromaíocht coscán|Inbhéartaigh an chrág|Boinn|Coscáin|Brú|Teocht|Sprioc|Luasaire|Coscán|Crág|Is fearr|Deireanach|Meastachán|CIR.|Breosla/ciorcad|CLAIS|Cleachtadh|Cáiliú|Ciorcad tapa|Triail ama|Sleamhnú|Luasghéarú|Seisiún|Áit|Tiománaí|Carr|Uimh.|Am ciorcaid|Difríocht|An rian iomlán|Ranganna|Dathanna|Uathoibríoch|Anaithnid|Boga|Meánacha|Crua|Fliucha|Idirmheánacha|Tirime|Radar|Tábla|Dorchaigh|Léarscáil|Seasta|Raon|Rothlú|Trédhearcacht|Rabhadh|Athchraoladh|Taifead|Leathanach|An chéad leathanach eile|An leathanach roimhe|Folaigh|Suas|Síos|Laghdaigh|Méadaigh|Cuir i bhfeidhm|Coinnigh síos lena thaispeáint|Cruinn|Roth stiúrtha|Eochair|Gníomh|Brúigh cnaipe|Glan|Cealaigh|Sannta|In úsáid|Earráid|Féach siar|Radhairc taoibh|Gnáth|Droim ar ais|Tarraing leis an luch|Déanta|Doiléireacht|Scála|Athshocraigh|Rás|De láimh|Ídiú|Riachtanach|Umar|Cúlchiste|Ciorcad|Le linn seisiúin bheo amháin|Bearnaí|Rangú iomlán|Leictreonaic|Stad sna claiseanna|Mapa innill|Coscán innill|Soilse|Cuimilteoirí|Táscaire|Teorantóir luais|Straitéis stadanna|Breosla le cur leis|Comhdhúil|Gan athrú|Sciathán|Deisiú|Cabhalra|Crochadh|Inneall|Greim|Aer|Gaoth|Socruithe an chairr|Ann|As|Treo tiomána suas|Teimhneacht na greille|Casadh|Clé|Deas|Am iomlán|Eatramh|Ceamara|Próifíl|Áireamhán|Ingearach|Foinse|Oifigiúil|Scrollú|Ní bhaineann dathanna aicme ach le seisiúin ilaicme.|Cuirtear bac ar an amharc sa leictreonaic agus sa straitéis pit.|Nóta: na cnaipí céanna don MFD agus chun breathnú timpeall|Rás (min) × 60 ÷ Cáiliú / Is fearr (s) = Ciorcaid|Ciorcaid: Slánaigh suas (+1: Uathoibríoch / De láimh)|Ciorcaid × Ídiú (L/Ciorcad) = Breosla (L) · Slánaigh suas|Nuashonrú ar fáil|Seiceáil nuashonruithe|Ag seiceáil…|Cothrom le dáta|Theip ar sheiceáil nuashonruithe|Eisiúintí GitHub|Nuashonruithe OverTake|Réchasta roimh an tús|Socruithe|Teanga|Ardchodarsnacht|Ní fheictear an t-áireamhán ar an mbóthar ach le linn na cáilíochta.|Rialtán|Próifílí|Sábháil an leagan amach reatha|Sábháil mar nua|Cuir ainm gearr isteach.|Tá an t-ainm in úsáid.|Scrios|Forscríobh|Cuir i bhfeidhm ar an gcarr seo|Athchóirigh réamhshocrú MyHud|Socraigh mar réamhshocrú do charranna nua|Carranna nua|Brú turbó|Neart FFB|Sábháilte|Curtha i bhfeidhm",
+  hr="hr|Hrvatski|Izbornik|Elementi|Prečaci|Raspored|Gorivo|Vremena|Pozicija|Krugovi|Štoperica|Sat računala|Vrijeme sesije|Staza|Instrumenti|Papučice|Raspodjela kočenja|Obrni spojku|Gume|Kočnice|Tlak|Temperatura|Cilj|Gas|Kočnica|Spojka|Najbolji|Zadnji|Procjena|KR.|Gorivo/krug|BOKS|Trening|Kvalifikacije|Brzi krug|Na vrijeme|Drift|Ubrzanje|Sesija|Poz.|Vozač|Automobil|Br.|Vrijeme kruga|Razlika|Cijela staza|Klase|Boje|Auto|Nepoznata|Meke|Srednje|Tvrde|Kišne|Prijelazne|Suhe|Radar|Poredak|Zatamnjenje|Karta|Fiksna|Domet|Rotacija|Prozirnost|Upozorenje|Snimka|Snimi|Stranica|Sljedeća stranica|Prethodna stranica|Sakrij|Gore|Dolje|Smanji|Povećaj|Primijeni|Drži za prikaz|Okrugli|Volan|Tipka|Radnja|Pritisni tipku|Obriši|Odustani|Dodijeljeno|Zauzeto|Pogreška|Pogled unatrag|Bočni pogledi|Normalno|Obrnuto|Povuci mišem|Gotovo|Zamućenje|Mjerilo|Vrati zadano|Utrka|Ručno|Potrošnja|Potrebno|Spremnik|Rezerva|Krug|Samo tijekom vožnje|Razmaci|Ukupni poredak|Elektronika|Zaustavljanje u boksu|Mapa motora|Kočenje motorom|Svjetla|Brisači|Pokazivač smjera|Ograničivač u boksu|Strategija boksa|Dodaj gorivo|Smjesa|Bez promjene|Krilo|Popravak|Karoserija|Ovjes|Motor|Prianjanje|Zrak|Vjetar|Postavke vozila|Uklj.|Isklj.|Smjer vožnje prema gore|Neprozirnost mreže|Zavoj|Lijevo|Desno|Ukupno vrijeme|Razmak|Kamera|Profil|Kalkulator|Okomito|Izvor|Službeno|Pomicanje|Boje klasa vrijede samo u sesijama s više klasa.|Pogled je blokiran u elektronici i strategiji boksa.|Napomena: iste tipke za MFD i pogled oko sebe|Utrka (min) × 60 ÷ Kvalifikacije / Najbolji (s) = Krugovi|Krugovi: Zaokruži naviše (+1: Auto / Ručno)|Krugovi × Potrošnja (L/Krug) = Gorivo (L) · Zaokruži naviše|Dostupno ažuriranje|Provjeri ažuriranja|Provjera…|Najnovija verzija|Provjera ažuriranja nije uspjela|GitHub izdanja|OverTake ažuriranja|Rad u praznom hodu prije starta|Postavke|Jezik|Visoki kontrast|Tijekom vožnje kalkulator je vidljiv samo u kvalifikacijama.|Gamepad|Predlošci|Spremi trenutni raspored|Spremi kao novi|Unesite kratko ime.|Ime već postoji.|Izbriši|Prepiši|Primijeni na ovaj auto|Vrati zadani raspored MyHud|Postavi kao zadano za nove aute|Novi auti|Tlak turbine|Jačina FFB-a|Spremljeno|Primijenjeno",
+  is="is|Íslenska|Valmynd|Einingar|Flýtilyklar|Uppsetning|Eldsneyti|Tímar|Sæti|Hringir|Skeiðklukka|Tölvuklukka|Tími lotu|Braut|Mælar|Fótstig|Bremsudreifing|Snúa kúplingu við|Dekk|Bremsur|Þrýstingur|Hitastig|Markgildi|Gjöf|Bremsa|Kúpling|Besti|Síðasti|Áætlun|HR.|Eldsneyti/hr.|HLÉ|Æfing|Tímataka|Hraðhringur|Tímaáskorun|Drift|Spyrna|Lota|Sæti|Ökumaður|Bíll|Nr.|Hringtími|Munur|Öll brautin|Flokkar|Litir|Sjálfvirkt|Óþekktur|Mjúk|Miðlungs|Hörð|Regn|Millidekk|Þurrt|Ratsjá|Staða|Dekking|Kort|Fast|Drægni|Snúningur|Gagnsæi|Viðvörun|Endursýning|Taka upp|Síða|Næsta síða|Fyrri síða|Fela|Upp|Niður|Minnka|Auka|Virkja|Halda inni til að sýna|Hringlaga|Stýri|Lykill|Aðgerð|Ýttu á hnapp|Hreinsa|Hætta við|Úthlutað|Þegar í notkun|Villa|Horfa aftur|Hliðarsýn|Venjulegt|Öfugt|Draga með mús|Lokið|Móða|Kvarði|Endurstilla|Keppni|Handvirkt|Eyðsla|Þörf|Tankur|Forði|Hringur|Aðeins í akstri|Bil|Heildarstaða|Rafeindabúnaður|Þjónustustopp|Vélarstilling|Vélarbremsa|Ljós|Rúðuþurrkur|Stefnuljós|Hraðatakmarkari|Þjónustuáætlun|Bæta við eldsneyti|Gúmmíblanda|Óbreytt|Vængur|Viðgerð|Yfirbygging|Fjöðrun|Vél|Grip|Loft|Vindur|Stillingar bíls|Á|Af|Akstursstefna upp|Þekja hnitanets|Beygja|Vinstri|Hægri|Heildartími|Bil|Myndavél|Prófíll|Reiknivél|Lóðrétt|Heimild|Opinbert|Fletting|Litir flokka gilda aðeins í lotum með mörgum flokkum.|Útsýnisstýring er læst í rafeindastýringu og pit-áætlun.|Athugið: sömu hnappar fyrir MFD og til að líta í kringum sig|Keppni (min) × 60 ÷ Tímataka / Besti (s) = Hringir|Hringir: Námunda upp (+1: Sjálfvirkt / Handvirkt)|Hringir × Eyðsla (L/Hringur) = Eldsneyti (L) · Námunda upp|Uppfærsla í boði|Leita að uppfærslum|Athuga…|Nýjasta útgáfa|Ekki tókst að leita að uppfærslum|GitHub útgáfur|OverTake uppfærslur|Lausagangur fyrir ræsingu|Stillingar|Tungumál|Mikil birtuskil|Í akstri sést reiknivélin aðeins í tímatöku.|Stýripinni|Snið|Vista núverandi uppsetningu|Vista sem nýtt|Sláðu inn stutt heiti.|Heiti þegar í notkun.|Eyða|Skrifa yfir|Nota fyrir þennan bíl|Endurheimta sjálfgefið snið MyHud|Nota sem sjálfgefið fyrir nýja bíla|Nýir bílar|Túrbóþrýstingur|FFB-styrkur|Vistað|Virkjað",
+  it="it|Italiano|Menu|Elementi|Comandi|Layout|Carburante|Tempi|Posizione|Giri|Cronometro|Orologio del PC|Tempo sessione|Pista|Strumenti|Pedali|Ripartizione frenata|Inverti frizione|Pneumatici|Freni|Pressione|Temperatura|Obiettivo|Acceleratore|Freno|Frizione|Migliore|Ultimo|Stima|GIRI|Carb./giro|BOX|Prove libere|Qualifiche|Giro veloce|Contro il tempo|Drift|Accelerazione|Sessione|Pos.|Pilota|Auto|N.|Tempo sul giro|Distacco|Intero circuito|Classi|Colori|Auto|Sconosciuta|Morbide|Medie|Dure|Pioggia|Intermedie|Asciutto|Radar|Classifica|Oscuramento|Mappa|Fissa|Raggio|Rotazione|Trasparenza|Avviso|Replay|Registra|Pagina|Pagina seguente|Pagina precedente|Nascondi|Su|Giù|Riduci|Aumenta|Applica|Tieni premuto per mostrare|Rotondo|Volante|Tasto|Azione|Premi un pulsante|Cancella|Annulla|Assegnato|Già in uso|Errore|Vista posteriore|Viste laterali|Normale|Invertito|Trascina con il mouse|Fine|Sfocatura|Scala|Ripristina|Gara|Manuale|Consumo|Necessario|Serbatoio|Riserva|Giro|Solo in diretta|Distacchi|Generale|Elettronica|Sosta ai box|Mappa motore|Freno motore|Luci|Tergicristalli|Freccia|Limitatore box|Strategia box|Carburante da aggiungere|Mescola|Nessun cambio|Alettone|Riparazione|Carrozzeria|Sospensioni|Motore|Aderenza|Aria|Vento|Impostazioni auto|Sì|No|Senso di marcia in alto|Opacità griglia|Curva|Sinistra|Destra|Tempo totale|Intervallo|Telecamera|Profilo|Calcolatore|Verticale|Fonte|Ufficiale|Scorrimento|I colori delle classi valgono solo nelle sessioni multiclasse.|Lo sguardo è bloccato in Elettronica e Strategia box.|Nota: stessi pulsanti per l'MFD e per guardarsi intorno|Gara (min) × 60 ÷ Qualifiche / Migliore (s) = Giri|Giri: Arrotonda per eccesso (+1: Auto / Manuale)|Giri × Consumo (L/Giro) = Carburante (L) · Arrotonda per eccesso|Aggiornamento disponibile|Cerca aggiornamenti|Verifica…|Versione aggiornata|Impossibile cercare aggiornamenti|Versioni GitHub|Aggiornamenti OverTake|Motore al minimo prima del via|Impostazioni|Lingua|Contrasto elevato|In pista, il calcolatore è visibile solo durante le qualifiche.|Gamepad|Predefiniti|Salva la disposizione attuale|Salva come nuovo|Inserisci un nome breve.|Nome già in uso.|Elimina|Sovrascrivi|Applica a questa auto|Ripristina il layout di MyHud|Usa come predefinito per le nuove auto|Nuove auto|Pressione turbo|Intensità FFB|Salvato|Applicato",
+  la="la|Latina|Index|Partes|Claves|Ordo|Cibus|Tempora|Locus|Circuitus|Chronometrum|Hora computatri|Tempus sessionis|Pista|Instrumenta|Pedalia|Ratio frenorum|Inverti copulam|Pneumatica|Frena|Pressio|Temperatura|Finis|Accelerator|Frenum|Copula|Optimus|Ultimus|Aestimatio|CIRC.|Cibus/circ.|STATIO|Exercitatio|Probatio|Circuitus celer|Contra tempus|Lapsus|Acceleratio|Sessio|Loc.|Auriga|Vehiculum|N.|Tempus circuitus|Differentia|Pista tota|Classes|Colores|Automatice|Ignota|Mollia|Media|Dura|Pluvia|Intermedia|Sicca|Radar|Tabula|Obscuratio|Tabula viae|Fixa|Spatium|Rotatio|Perluciditas|Monitum|Repetitio|Registra|Pagina|Pagina sequens|Pagina prior|Cela|Sursum|Deorsum|Minue|Auge|Adhibe|Tene ut videas|Rotundum|Gubernaculum|Clavis|Actio|Preme clavem|Dele|Revoca|Assignatum|Iam in usu|Error|Respice|Ad latera|Solito more|Inverse|Trahe mure|Factum|Caligo|Scala|Restitue|Cursus|Manu|Consumptio|Necesse est|Receptaculum|Subsidiarium|Circuitus|Solum in cursu|Intervalla|Ordo universus|Electronica|Statio|Tabula machinae|Frenum machinae|Lumina|Tersoria|Index|Limes velocitatis|Consilium stationis|Cibus addendus|Mixtura|Sine mutatione|Ala|Reparatio|Corpus|Suspensio|Machina|Adhaesio|Aer|Ventus|Optiones vehiculi|Ita|Non|Directio sursum|Opacitas retis|Flexus|Sinistra|Dextra|Tempus totum|Intervallum|Camera|Profilum|Calculator|Verticalis|Fons|Publicus|Volutatio|Colores classium tantum in sessionibus plurium classium valent.|Aspectus in electronicis et consilio pit impeditur.|Nota: eaedem claves pro MFD et ad circumspiciendum|Cursus (min) × 60 ÷ Probatio / Optimus (s) = Circuitus|Circuitus: Rotunda sursum (+1: Automatice / Manu)|Circuitus × Consumptio (L/Circuitus) = Cibus (L) · Rotunda sursum|Renovatio praesto|Renovationes quaere|Quaeritur…|Editio recentissima|Renovationes inspici non potuerunt|Editiones GitHub|Renovationes OverTake|Motor otiosus ante initium|Optiones|Lingua|Discrimen luminis auctum|In cursu calculator tantum in probatione temporum apparet.|Gamepad|Formae|Serva ordinem praesentem|Serva ut novam|Nomen breve inscribe.|Nomen iam in usu est.|Dele|Substitue|Huic currui adhibe|Restitue ordinem MyHud|Constitue ut normam novis curribus|Novi currus|Pressio turbinis|Vis FFB|Servatum|Adhibitum",
+  lv="lv|Latviešu|Izvēlne|Logrīki|Taustiņi|Izkārtojums|Degviela|Laiki|Pozīcija|Apļi|Hronometrs|Datora pulkstenis|Sesijas laiks|Trase|Mērinstrumenti|Pedāļi|Bremžu balanss|Apvērst sajūgu|Riepas|Bremzes|Spiediens|Temperatūra|Mērķis|Gāze|Bremze|Sajūgs|Labākais|Pēdējais|Prognoze|APĻI|Degviela/aplis|BOKSI|Treniņš|Kvalifikācija|Ātrais aplis|Uz laiku|Drifts|Dragreiss|Sesija|Poz.|Braucējs|Auto|Nr.|Apļa laiks|Starpība|Visa trase|Klases|Krāsas|Auto|Nezināma|Mīkstas|Vidējas|Cietas|Lietus|Pārejas|Sausas|Radars|Kopvērtējums|Aptumšojums|Karte|Fiksēta|Diapazons|Pagrieziens|Caurspīdīgums|Brīdinājums|Atkārtojums|Ierakstīt|Lapa|Nākamā lapa|Iepriekšējā lapa|Slēpt|Augšup|Lejup|Samazināt|Palielināt|Lietot|Turēt nospiestu, lai rādītu|Apaļa|Stūre|Taustiņš|Darbība|Nospiediet pogu|Dzēst|Atcelt|Piešķirts|Jau aizņemts|Kļūda|Skats atpakaļ|Sānskati|Parasti|Pretēji|Vilkt ar peli|Gatavs|Izplūdums|Mērogs|Atiestatīt|Sacīkstes|Manuāli|Patēriņš|Nepieciešams|Bāka|Rezerve|Aplis|Tikai brauciena laikā|Atstarpes|Kopvērtējums|Elektronika|Pitstops|Dzinēja karte|Dzinēja bremze|Gaismas|Stikla tīrītāji|Pagrieziena signāls|Boksu ierobežotājs|Boksu stratēģija|Papildināt degvielu|Sastāvs|Bez maiņas|Spārns|Remonts|Virsbūve|Piekare|Dzinējs|Saķere|Gaiss|Vējš|Auto iestatījumi|Iesl.|Izsl.|Braukšanas virziens uz augšu|Režģa necaurredzamība|Pagrieziens|Pa kreisi|Pa labi|Kopējais laiks|Atstarpe|Kamera|Profils|Kalkulators|Vertikāli|Avots|Oficiāls|Ritināšana|Klašu krāsas darbojas tikai vairāku klašu sesijās.|Skata vadība ir bloķēta elektronikas un boksu stratēģijas sadaļās.|Piezīme: tās pašas pogas MFD un apskatei apkārt|Sacīkstes (min) × 60 ÷ Kvalifikācija / Labākais (s) = Apļi|Apļi: Noapaļo uz augšu (+1: Auto / Manuāli)|Apļi × Patēriņš (L/Aplis) = Degviela (L) · Noapaļo uz augšu|Pieejams atjauninājums|Pārbaudīt atjauninājumus|Pārbauda…|Jaunākā versija|Neizdevās pārbaudīt atjauninājumus|GitHub laidieni|OverTake atjauninājumi|Tukšgaita pirms starta|Iestatījumi|Valoda|Augsts kontrasts|Braucot kalkulators ir redzams tikai kvalifikācijā.|Spēļu pults|Profili|Saglabāt pašreizējo izkārtojumu|Saglabāt kā jaunu|Ievadiet īsu nosaukumu.|Nosaukums jau tiek lietots.|Dzēst|Pārrakstīt|Lietot šim auto|Atjaunot MyHud noklusējumu|Iestatīt kā noklusējumu jauniem auto|Jauni auto|Turbospiediens|FFB stiprums|Saglabāts|Lietots",
+  lb="lb|Lëtzebuergesch|Menü|Elementer|Tasten|Opdeelung|Bensin|Zäiten|Positioun|Ronnen|Stoppauer|PC-Auer|Sessiounszäit|Streck|Instrumenter|Pedallen|Bremsbalance|Kupplung ëmdréinen|Pneuen|Bremsen|Drock|Temperatur|Zil|Gas|Brems|Kupplung|Bescht|Lescht|Prognos|RONN|Bensin/Ronn|BOX|Training|Qualifikatioun|Séier Ronn|Zäitfueren|Drift|Sprint|Sessioun|Pos.|Chauffer|Auto|Nr.|Ronnenzäit|Ënnerscheed|Ganz Streck|Klassen|Faarwen|Auto|Onbekannt|Mëll|Mëttel|Haart|Reen|Iwwergang|Dréchen|Radar|Klassement|Verdäischterung|Kaart|Fix|Reechwäit|Dréiung|Transparenz|Warnung|Widderhuelung|Ophuelen|Säit|Nächst Säit|Säit virdrun|Verstoppen|Erop|Erof|Erofsetzen|Erhéijen|Uwenden|Gedréckt hale fir ze weisen|Ronn|Steierrad|Tast|Aktioun|Dréck eng Tast|Läschen|Ofbriechen|Zougewisen|Scho besat|Feeler|No hanne kucken|Säitebléck|Normal|Ëmgedréint|Mat der Maus zéien|Fäerdeg|Onschäerft|Skala|Zerécksetzen|Course|Manuell|Verbrauch|Néideg|Tank|Reserv|Ronn|Nëmme wärend der Faart|Ofstänn|Gesamtklassement|Elektronik|Boxestopp|Motorkaart|Motorbrems|Luuchten|Scheiwewëscher|Blinker|Boxelimitt|Boxestrategie|Notanken|Mëschung|Kee Wiessel|Flillek|Reparatur|Karosserie|Ophänkung|Motor|Grëff|Loft|Wand|Autoastellungen|Un|Aus|Fuerrichtung no uewen|Deckkraaft vum Gitter|Kéier|Lénks|Riets|Gesamtzäit|Ofstand|Kamera|Profil|Rechner|Vertikal|Quell|Offiziell|Scrollen|Klassefaarwe gëllen nëmme bei Sessioune mat méi Klassen.|D’Blécksteierung ass an Elektronik a Boxestrategie gespaart.|Hiweis: déiselwecht Tasten fir MFD an ëmkucken|Course (min) × 60 ÷ Qualifikatioun / Bescht (s) = Ronnen|Ronnen: Opronnen (+1: Auto / Manuell)|Ronnen × Verbrauch (L/Ronn) = Bensin (L) · Opronnen|Update verfügbar|No Updates sichen|Iwwerpréiwung…|Aktuell Versioun|Updatesich feelgeschloen|GitHub-Versiounen|OverTake-Updates|Leerlaf virum Start|Astellungen|Sprooch|Héije Kontrast|Beim Fueren ass de Rechner nëmmen an der Qualifikatioun ze gesinn.|Gamepad|Profiler|Aktuell Opdeelung späicheren|Als neie Profil späicheren|Gitt e kuerzen Numm an.|Den Numm gëtt scho benotzt.|Läschen|Iwwerschreiwen|Fir dësen Auto benotzen|MyHud-Standard restauréieren|Als Standard fir nei Autoe setzen|Nei Autoen|Turbodrock|FFB-Stäerkt|Gespäichert|Ugewannt",
+  lt="lt|Lietuvių|Meniu|Valdikliai|Klavišai|Išdėstymas|Degalai|Laikai|Pozicija|Ratai|Chronometras|Kompiuterio laikrodis|Sesijos laikas|Trasa|Prietaisai|Pedalai|Stabdžių balansas|Apversti sankabos rodmenį|Padangos|Stabdžiai|Slėgis|Temperatūra|Tikslas|Gazas|Stabdis|Sankaba|Geriausias|Paskutinis|Prognozė|RAT.|Degalai/ratui|BOKSAI|Treniruotė|Kvalifikacija|Greitas ratas|Laiko iššūkis|Šonaslydis|Greitėjimas|Sesija|Poz.|Vairuotojas|Automobilis|Nr.|Rato laikas|Skirtumas|Visa trasa|Klasės|Spalvos|Auto|Nežinoma|Minkštos|Vidutinės|Kietos|Lietaus|Tarpinės|Sausos|Radaras|Rezultatai|Pritemdymas|Žemėlapis|Fiksuotas|Nuotolis|Pasukimas|Skaidrumas|Įspėjimas|Pakartojimas|Įrašyti|Puslapis|Kitas puslapis|Ankstesnis puslapis|Slėpti|Aukštyn|Žemyn|Mažinti|Didinti|Taikyti|Laikyti nuspaudus, kad rodytų|Apvalus|Vairas|Klavišas|Veiksmas|Paspauskite mygtuką|Išvalyti|Atšaukti|Priskirta|Jau naudojama|Klaida|Žiūrėti atgal|Vaizdas į šonus|Įprastai|Atvirkščiai|Vilkite pele|Baigta|Suliejimas|Mastelis|Atkurti|Lenktynės|Rankiniu būdu|Sąnaudos|Reikia|Bakas|Atsarga|Ratas|Tik važiuojant|Intervalai|Bendra įskaita|Elektronika|Sustojimas boksuose|Variklio režimas|Stabdymas varikliu|Žibintai|Valytuvai|Posūkio signalas|Boksų ribotuvas|Sustojimo strategija|Papildyti degalų|Mišinys|Nekeisti|Sparnas|Remontas|Kėbulas|Pakaba|Variklis|Sukibimas|Oras|Vėjas|Automobilio nuostatos|Įj.|Išj.|Važiavimo kryptis viršuje|Tinklelio nepermatomumas|Posūkis|Kairėn|Dešinėn|Bendras laikas|Tarpas|Kamera|Profilis|Skaičiuoklė|Vertikaliai|Šaltinis|Oficialus|Slinkimas|Klasių spalvos taikomos tik kelių klasių sesijose.|Žvilgsnis blokuojamas elektronikos ir sustojimo strategijos puslapiuose.|Pastaba: tie patys mygtukai MFD ir apsižvalgymui|Lenktynės (min) × 60 ÷ Kvalifikacija / Geriausias (s) = Ratai|Ratai: Apvalinti aukštyn (+1: Auto / Rankiniu būdu)|Ratai × Sąnaudos (L/Ratas) = Degalai (L) · Apvalinti aukštyn|Yra naujinys|Tikrinti naujinimus|Tikrinama…|Naujausia versija|Nepavyko patikrinti naujinimų|GitHub leidimai|OverTake naujinimai|Tuščioji eiga prieš startą|Nustatymai|Kalba|Didelis kontrastas|Važiuojant skaičiuoklė matoma tik per kvalifikaciją.|Valdiklis|Profiliai|Įrašyti dabartinį išdėstymą|Įrašyti kaip naują|Įveskite trumpą pavadinimą.|Pavadinimas jau naudojamas.|Ištrinti|Perrašyti|Taikyti šiam automobiliui|Atkurti MyHud numatytąjį išdėstymą|Nustatyti kaip numatytąjį naujiems automobiliams|Nauji automobiliai|Turbinos slėgis|FFB stiprumas|Įrašyta|Pritaikyta",
+  hu="hu|Magyar|Menü|Elemek|Gombok|Elrendezés|Üzemanyag|Időmérés|Helyezés|Körök|Stopper|PC órája|Szakasz ideje|Pálya|Műszerek|Pedálok|Fékerőelosztás|Kuplung megfordítása|Gumik|Fékek|Nyomás|Hőmérséklet|Célérték|Gáz|Fék|Kuplung|Legjobb|Utolsó|Becsült|KÖR|Üzemanyag/kör|BOX|Edzés|Időmérő|Gyors kör|Időfutam|Drift|Gyorsulás|Szakasz|Hely|Versenyző|Autó|Szám|Köridő|Eltérés|Teljes pálya|Osztályok|Színek|Auto|Ismeretlen|Lágy|Közepes|Kemény|Eső|Átmeneti|Száraz|Radar|Eredménylista|Sötétítés|Térkép|Rögzített|Hatótáv|Forgatás|Átlátszóság|Riasztás|Visszajátszás|Rögzítés|Oldal|Következő oldal|Előző oldal|Elrejtés|Fel|Le|Csökkentés|Növelés|Alkalmaz|Mutatás nyomva tartva|Kerek|Kormány|Billentyű|Művelet|Nyomj meg egy gombot|Törlés|Mégse|Hozzárendelve|Már foglalt|Hiba|Hátranézés|Oldalnézet|Normál|Fordított|Mozgatás egérrel|Kész|Elmosás|Méret|Visszaállítás|Verseny|Kézi|Fogyasztás|Szükséges|Tank|Tartalék|Kör|Csak élő menetben|Különbségek|Összesített|Elektronika|Bokszkiállás|Motortérkép|Motorfék|Világítás|Ablaktörlő|Irányjelző|Bokszlimiter|Bokszstratégia|Tankolás|Keverék|Nincs csere|Szárny|Javítás|Karosszéria|Felfüggesztés|Motor|Tapadás|Levegő|Szél|Autóbeállítások|Be|Ki|Menetirány felfelé|Rács fedettsége|Kanyar|Balra|Jobbra|Összidő|Időköz|Kamera|Profil|Kalkulátor|Függőleges|Forrás|Hivatalos|Görgetés|Az osztályszínek csak többosztályos menetekben érvényesek.|A körbenézés az Elektronika és a Boxstratégia oldalon le van tiltva.|Megjegyzés: ugyanazok a gombok az MFD-hez és a körbenézéshez|Verseny (min) × 60 ÷ Időmérő / Legjobb (s) = Körök|Körök: Kerekítés felfelé (+1: Auto / Kézi)|Körök × Fogyasztás (L/Kör) = Üzemanyag (L) · Kerekítés felfelé|Frissítés elérhető|Frissítések keresése|Ellenőrzés…|Naprakész|Nem sikerült ellenőrizni a frissítéseket|GitHub-kiadások|OverTake-frissítések|Alapjárat a rajt előtt|Beállítások|Nyelv|Erős kontraszt|Menet közben a kalkulátor csak az időmérőn látható.|Kontroller|Profilok|Jelenlegi elrendezés mentése|Mentés újként|Adj meg rövid nevet.|Ez a név már foglalt.|Törlés|Felülírás|Alkalmazás erre az autóra|MyHud alapbeállítás visszaállítása|Legyen alapértelmezett az új autóknál|Új autók|Turbónyomás|FFB erőssége|Mentve|Alkalmazva",
+  mt="mt|Malti|Menu|Elementi|Buttuni|Tqassim|Fjuwil|Ħinijiet|Pożizzjoni|Dawriet|Kronometru|Arloġġ tal-PC|Ħin tas-sessjoni|Korsa|Strumenti|Pedali|Bilanċ tal-brejkijiet|Aqleb il-klaċċ|Tajers|Brejkijiet|Pressjoni|Temperatura|Mira|Gass|Brejk|Klaċċ|L-aħjar|L-aħħar|Tbassir|DAW.|Fjuwil/dawra|PIT|Taħriġ|Kwalifikazzjoni|Dawra veloċi|Kontra l-ħin|Drift|Aċċellerazzjoni|Sessjoni|Poż.|Sewwieq|Karozza|Nru|Ħin tad-dawra|Differenza|Korsa sħiħa|Klassijiet|Kuluri|Auto|Mhux magħrufa|Rotob|Medji|Ibsin|Xita|Intermedji|Niexfa|Radar|Klassifika|Tiskurament|Mappa|Fissa|Firxa|Rotazzjoni|Trasparenza|Twissija|Repetizzjoni|Irrekordja|Paġna|Paġna li jmiss|Paġna ta’ qabel|Aħbi|Fuq|Isfel|Naqqas|Żid|Applika|Żomm magħfus biex turi|Tond|Steering|Tast|Azzjoni|Agħfas buttuna|Ħassar|Ikkanċella|Assenjat|Diġà użat|Żball|Ħares lura|Veduti tal-ġenb|Normali|Bil-maqlub|Iġbed bil-maws|Lest|Ċajpir|Skala|Irrisettja|Tellieqa|Manwali|Konsum|Meħtieġ|Tank|Riżerva|Dawra|F’sessjoni diretta biss|Differenzi|Ġenerali|Elettronika|Waqfa fil-pit|Mappa tal-magna|Brejk tal-magna|Dwal|Wajpers|Indikatur|Limitatur tal-pit|Strateġija tal-pit|Fjuwil żejjed|Taħlita|Bla bidla|Ġewnaħ|Tiswija|Karozzerija|Sospensjoni|Magna|Qabda|Arja|Riħ|Settings tal-karozza|Mixgħul|Mitfi|Direzzjoni tas-sewqan 'il fuq|Opaċità tal-grilja|Dawra|Xellug|Lemin|Ħin totali|Intervall|Kamera|Profil|Kalkolatur|Vertikali|Sors|Uffiċjali|Skrollja|Il-kuluri tal-klassijiet japplikaw biss f’sessjonijiet b’diversi klassijiet.|Il-ħarsa hija mblukkata fl-Elettronika u fl-Istrateġija tal-pit.|Nota: l-istess buttuni għall-MFD u biex tħares madwarek|Tellieqa (min) × 60 ÷ Kwalifikazzjoni / L-aħjar (s) = Dawriet|Dawriet: Arrotonda ’l fuq (+1: Auto / Manwali)|Dawriet × Konsum (L/Dawra) = Fjuwil (L) · Arrotonda ’l fuq|Aġġornament disponibbli|Iċċekkja għal aġġornamenti|Qed jiċċekkja…|L-aħħar verżjoni|Ma setgħux jiġu ċċekkjati l-aġġornamenti|Verżjonijiet GitHub|Aġġornamenti OverTake|Magna wieqfa qabel it-tluq|Settings|Lingwa|Kuntrast għoli|Waqt is-sewqan, il-kalkulatur jidher biss fil-kwalifikazzjoni.|Gamepad|Profili|Issejvja t-tqassim attwali|Issejvja bħala ġdid|Daħħal isem qasir.|L-isem diġà qed jintuża.|Ħassar|Ikteb fuqu|Applika għal din il-karozza|Irrestawra t-tqassim oriġinali ta’ MyHud|Uża bħala standard għal karozzi ġodda|Karozzi ġodda|Pressjoni tat-turbo|Saħħa tal-FFB|Issejvjat|Applikat",
+  nl="nl|Nederlands|Menu|Widgets|Toetsen|Indeling|Brandstof|Tijden|Positie|Ronden|Stopwatch|Pc-klok|Sessietijd|Baan|Meters|Pedalen|Rembalans|Koppeling omkeren|Banden|Remmen|Druk|Temperatuur|Streefwaarde|Gas|Rem|Koppeling|Beste|Laatste|Prognose|RND|Brandstof/ronde|PIT|Training|Kwalificatie|Snelle ronde|Tijdrit|Drift|Sprint|Sessie|Pos.|Coureur|Auto|Nr.|Rondetijd|Verschil|Hele circuit|Klassen|Kleuren|Auto|Onbekend|Zacht|Medium|Hard|Regen|Intermediates|Droog|Radar|Klassement|Verduistering|Kaart|Vast|Bereik|Rotatie|Transparantie|Waarschuwing|Herhaling|Opnemen|Pagina|Volgende pagina|Vorige pagina|Verbergen|Omhoog|Omlaag|Verlagen|Verhogen|Toepassen|Ingedrukt houden om te tonen|Rond|Stuur|Toets|Actie|Druk op een knop|Wissen|Annuleren|Toegewezen|Al in gebruik|Fout|Achterom kijken|Opzij kijken|Normaal|Omgekeerd|Slepen met de muis|Klaar|Vervaging|Schaal|Herstellen|Race|Handmatig|Verbruik|Benodigd|Tank|Reserve|Ronde|Alleen in live sessies|Verschillen|Algemeen|Elektronica|Pitstop|Motormapping|Motorrem|Verlichting|Ruitenwissers|Richtingaanwijzer|Pitbegrenzer|Pitstrategie|Bijtanken|Compound|Geen wissel|Vleugel|Reparatie|Carrosserie|Ophanging|Motor|Grip|Lucht|Wind|Auto-instellingen|Aan|Uit|Rijrichting boven|Dekking raster|Bocht|Links|Rechts|Totale tijd|Interval|Camera|Profiel|Rekenmachine|Verticaal|Bron|Officieel|Scrollen|Klassekleuren gelden alleen in multiclass-sessies.|Rondkijken is geblokkeerd bij Elektronica en Pitstrategie.|Let op: dezelfde knoppen voor de MFD en om rond te kijken|Race (min) × 60 ÷ Kwalificatie / Beste (s) = Ronden|Ronden: Naar boven afronden (+1: Auto / Handmatig)|Ronden × Verbruik (L/Ronde) = Brandstof (L) · Naar boven afronden|Update beschikbaar|Controleren op updates|Controleren…|Up-to-date|Controleren op updates mislukt|GitHub-releases openen|OverTake-updates openen|Stationair draaien voor de start|Instellingen|Taal|Hoog contrast|Tijdens het rijden is de calculator alleen zichtbaar in de kwalificatie.|Controller|Profielen|Huidige indeling opslaan|Als nieuw opslaan|Voer een korte naam in.|Naam al in gebruik.|Verwijderen|Overschrijven|Toepassen op deze auto|MyHud-standaard herstellen|Als standaard voor nieuwe auto's instellen|Nieuwe auto's|Turbodruk|FFB-sterkte|Opgeslagen|Toegepast",
+  no="no|Norsk|Meny|Paneler|Snarveier|Oppsett|Drivstoff|Tider|Plassering|Runder|Stoppeklokke|PC-klokke|Økttid|Bane|Instrumenter|Pedaler|Bremsebalanse|Snu clutchsignal|Dekk|Bremser|Trykk|Temperatur|Mål|Gass|Brems|Clutch|Beste|Siste|Prognose|RND|Drivstoff/runde|DEPOT|Trening|Kvalifisering|Rask runde|Tidskjøring|Drift|Dragrace|Økt|Plass|Fører|Bil|Nr.|Rundetid|Forskjell|Hele banen|Klasser|Farger|Auto|Ukjent|Myke|Middels|Harde|Regn|Mellomdekk|Tørt|Radar|Resultatliste|Demping|Kart|Fast|Rekkevidde|Rotasjon|Gjennomsiktighet|Varsel|Reprise|Ta opp|Side|Neste side|Forrige side|Skjul|Opp|Ned|Reduser|Øk|Bruk|Hold inne for å vise|Rundt|Ratt|Tast|Handling|Trykk på en knapp|Fjern|Avbryt|Tildelt|Allerede i bruk|Feil|Se bakover|Sideblikk|Normal|Omvendt|Dra med musen|Ferdig|Uskarphet|Skala|Tilbakestill|Løp|Manuelt|Forbruk|Behov|Tank|Reserve|Runde|Kun under kjøring|Avstander|Totalt|Elektronikk|Depotstopp|Motorkart|Motorbrems|Lys|Vindusviskere|Blinklys|Depotbegrenser|Depotstrategi|Drivstoff å fylle|Gummiblanding|Ingen endring|Vinge|Reparasjon|Karosseri|Hjuloppheng|Motor|Grep|Luft|Vind|Bilinnstillinger|På|Av|Kjøreretning opp|Rutenettets opasitet|Sving|Venstre|Høyre|Totaltid|Intervall|Kamera|Profil|Kalkulator|Vertikal|Kilde|Offisiell|Rull|Klassefarger gjelder bare i økter med flere klasser.|Kamerastyring er blokkert i Elektronikk og Pitstrategi.|Merk: samme knapper for MFD og for å se seg rundt|Løp (min) × 60 ÷ Kvalifisering / Beste (s) = Runder|Runder: Rund opp (+1: Auto / Manuelt)|Runder × Forbruk (L/Runde) = Drivstoff (L) · Rund opp|Oppdatering tilgjengelig|Se etter oppdateringer|Sjekker…|Oppdatert|Kunne ikke se etter oppdateringer|GitHub-utgivelser|OverTake-oppdateringer|Tomgang før start|Innstillinger|Språk|Høy kontrast|Under kjøring vises kalkulatoren bare i kvalifiseringen.|Kontroller|Profiler|Lagre gjeldende oppsett|Lagre som ny|Skriv inn et kort navn.|Navnet er i bruk.|Slett|Overskriv|Bruk på denne bilen|Gjenopprett MyHud-standard|Bruk som standard for nye biler|Nye biler|Ladetrykk|FFB-styrke|Lagret|Tatt i bruk",
+  pl="pl|Polski|Menu|Elementy|Skróty|Układ|Paliwo|Czasy|Pozycja|Okrążenia|Stoper|Zegar komputera|Zegar sesji|Tor|Zegary|Pedały|Balans hamulców|Odwróć sprzęgło|Opony|Hamulce|Ciśnienie|Temperatura|Optimum|Gaz|Hamulec|Sprzęgło|Najlepsze|Ostatnie|Prognoza|OKR.|Paliwo/okr.|BOKS|Trening|Kwalifikacje|Szybkie okr.|Próba czasowa|Drift|Sprint|Sesja|Poz.|Kierowca|Samochód|Nr|Czas okrążenia|Delta|Cały tor|Klasy|Kolory|Auto|Nieznana|Miękkie|Pośrednie|Twarde|Deszczowe|Przejściowe|Suche|Radar|Tabela graczy|Przyciemnienie|Mapa|Stała|Zasięg|Obrót|Przezroczystość|Alarm|Powtórka|Zapisuj|Strona|Następna strona|Poprzednia strona|Ukryj|Wiersz wyżej|Wiersz niżej|Zmniejsz|Zwiększ|Zmień|Pokazuj przy przytrzymaniu|Okrągła|Kierownica|Klawisz|Funkcja|Naciśnij przycisk|Usuń|Anuluj|Przypisano|Już zajęte|Błąd|Widok do tyłu|Widok na boki|Normalnie|Odwrotnie|Przesuwaj myszką|Gotowe|Rozmycie|Skala|Resetuj|Wyścig|Ręcznie|Spalanie|Potrzebne paliwo|W baku|Rezerwa|Okrążenie|Kalkulator działa tylko podczas sesji na żywo|Odstępy|Klasyfikacja|Elektronika|Pit stop|Mapa silnika|Hamowanie silnikiem|Światła|Wycieraczki|Kierunkowskaz|Ogranicznik w pit lane|Strategia pit stopu|Paliwo do dolania|Mieszanka|Bez zmian|Skrzydło|Naprawa|Nadwozie|Zawieszenie|Silnik|Przyczepność|Powietrze|Wiatr|Ustawienia samochodu|Wł.|Wył.|Kierunek jazdy u góry|Krycie siatki|Zakręt|Spójrz w lewo|Spójrz w prawo|Czas całkowity|Odstęp|Kamera|Profil|Kalkulator|Pionowo|Źródło|Oficjalne|Przewijanie|Kolory klas na mapie działają tylko w sesjach multiclass.|Rozglądanie jest blokowane na ekranach Elektronika i Strategia pit stopu.|Wspólne przyciski MFD i kamery|Czas wyścigu ÷ najlepsze okrążenie kwalifikacji (te same jednostki).|Zaokrąglij liczbę okrążeń w górę (+1, jeśli włączone).|Okrążenia × spalanie na okrążenie; zaokrąglij litry w górę.|Dostępna aktualizacja|Sprawdź aktualizacje|Sprawdzanie…|Wersja aktualna|Nie udało się sprawdzić aktualizacji|Wydania GitHub|Aktualizacje OverTake|Postój przed startem|Ustawienia|Język|Wysoki kontrast|Podczas jazdy kalkulator jest widoczny tylko w kwalifikacjach.|Pad|Presety|Zapisz bieżący układ|Zapisz jako nowy|Wpisz krótką nazwę.|Ta nazwa już istnieje.|Usuń|Nadpisz|Zastosuj do tego auta|Przywróć domyślny układ MyHud|Ustaw jako domyślny dla nowych aut|Nowe auta|Doładowanie turbo|Siła FFB|Zapisano|Zastosowano",
+  pt="pt|Português|Menu|Elementos|Atalhos|Disposição|Combustível|Tempos|Posição|Voltas|Cronómetro|Relógio do PC|Tempo de sessão|Pista|Instrumentos|Pedais|Equilíbrio de travagem|Inverter embraiagem|Pneus|Travões|Pressão|Temperatura|Alvo|Acelerador|Travão|Embraiagem|Melhor|Última|Previsão|VTS|Comb./volta|BOXES|Treino|Qualificação|Volta rápida|Contrarrelógio|Drift|Arranque|Sessão|Pos.|Piloto|Carro|N.º|Tempo por volta|Diferença|Circuito inteiro|Classes|Cores|Auto|Desconhecida|Macios|Médios|Duros|Chuva|Intermédios|Seco|Radar|Classificação|Escurecimento|Mapa|Fixo|Alcance|Rotação|Transparência|Alerta|Repetição|Gravar|Página|Página seguinte|Página anterior|Ocultar|Cima|Baixo|Diminuir|Aumentar|Aplicar|Manter premido para mostrar|Redondo|Volante|Tecla|Ação|Prima um botão|Limpar|Cancelar|Atribuído|Já em uso|Erro|Olhar para trás|Vistas laterais|Normal|Invertido|Arrastar com o rato|Concluído|Desfoque|Escala|Repor|Corrida|Manual|Consumo|Necessário|Depósito|Reserva|Volta|Apenas em direto|Intervalos|Geral|Eletrónica|Paragem nas boxes|Mapa do motor|Travão motor|Luzes|Limpa-vidros|Pisca|Limitador nas boxes|Estratégia de boxes|Combustível a adicionar|Composto|Sem alteração|Asa|Reparação|Carroçaria|Suspensão|Motor|Aderência|Ar|Vento|Definições do carro|Sim|Não|Sentido da marcha para cima|Opacidade da grelha|Curva|Esquerda|Direita|Tempo total|Intervalo|Câmara|Perfil|Calculadora|Vertical|Fonte|Oficial|Deslocar|As cores das classes só se aplicam em sessões multiclasse.|O olhar fica bloqueado em Eletrónica e Estratégia de boxes.|Nota: os mesmos botões para o MFD e para olhar à volta|Corrida (min) × 60 ÷ Qualificação / Melhor (s) = Voltas|Voltas: Arredondar para cima (+1: Auto / Manual)|Voltas × Consumo (L/Volta) = Combustível (L) · Arredondar para cima|Atualização disponível|Procurar atualizações|A verificar…|Versão atualizada|Não foi possível procurar atualizações|Versões do GitHub|Atualizações do OverTake|Marcha lenta antes da partida|Definições|Idioma|Alto contraste|Em pista, a calculadora só é visível durante a qualificação.|Comando|Predefinições|Guardar disposição atual|Guardar como nova|Indique um nome curto.|Nome já utilizado.|Eliminar|Substituir|Aplicar a este carro|Restaurar a disposição do MyHud|Usar por defeito em carros novos|Carros novos|Pressão do turbo|Ganho de FFB|Guardado|Aplicado",
+  ro="ro|Română|Meniu|Elemente|Taste|Aspect|Carburant|Timpi|Poziție|Tururi|Cronometru|Ceas PC|Timp sesiune|Pistă|Instrumente|Pedale|Repartiție frânare|Inversează ambreiajul|Pneuri|Frâne|Presiune|Temperatură|Țintă|Accelerație|Frână|Ambreiaj|Cel mai bun|Ultimul|Estimare|TUR.|Carb./tur|BOXE|Antrenament|Calificări|Tur rapid|Contratimp|Drift|Accelerare|Sesiune|Poz.|Pilot|Mașină|Nr.|Timp pe tur|Diferență|Tot circuitul|Clase|Culori|Auto|Necunoscută|Moi|Medii|Dure|Ploaie|Intermediare|Uscat|Radar|Clasament|Întunecare|Hartă|Fixă|Rază|Rotație|Transparență|Alertă|Reluare|Înregistrează|Pagină|Pagina următoare|Pagina anterioară|Ascunde|Sus|Jos|Redu|Mărește|Aplică|Ține apăsat pentru afișare|Rotund|Volan|Tastă|Acțiune|Apasă un buton|Șterge|Anulează|Atribuit|Deja utilizat|Eroare|Privire în spate|Vederi laterale|Normal|Invers|Trage cu mouse-ul|Gata|Estompare|Scară|Resetează|Cursă|Manual|Consum|Necesar|Rezervor|Rezervă|Tur|Doar în sesiuni live|Diferențe|General|Electronică|Oprire la boxe|Hartă motor|Frână de motor|Lumini|Ștergătoare|Semnalizare|Limitator la boxe|Strategie la boxe|Carburant de adăugat|Compoziție|Fără schimb|Aripă|Reparație|Caroserie|Suspensie|Motor|Aderență|Aer|Vânt|Setări mașină|Pornit|Oprit|Direcția de mers în sus|Opacitatea grilei|Viraj|Stânga|Dreapta|Timp total|Interval|Cameră|Profil|Calculator|Vertical|Sursă|Oficial|Derulare|Culorile claselor se aplică doar în sesiuni cu mai multe clase.|Privirea este blocată în Electronică și Strategia boxelor.|Notă: aceleași butoane pentru MFD și pentru privit în jur|Cursă (min) × 60 ÷ Calificări / Cel mai bun (s) = Tururi|Tururi: Rotunjire în sus (+1: Auto / Manual)|Tururi × Consum (L/Tur) = Carburant (L) · Rotunjire în sus|Actualizare disponibilă|Verifică actualizările|Se verifică…|Versiune actualizată|Verificarea actualizărilor a eșuat|Versiuni GitHub|Actualizări OverTake|Ralanti înainte de start|Setări|Limbă|Contrast ridicat|În mers, calculatorul este vizibil doar în calificări.|Controler|Presetări|Salvează aspectul actual|Salvează ca nouă|Introdu un nume scurt.|Numele este deja folosit.|Șterge|Suprascrie|Aplică acestei mașini|Restabilește aspectul inițial MyHud|Setează ca implicit pentru mașinile noi|Mașini noi|Presiune turbo|Intensitate FFB|Salvat|Aplicat",
+  sq="sq|Shqip|Menyja|Elementet|Tastet|Renditja|Karburanti|Kohët|Pozicioni|Xhirot|Kronometri|Ora e kompjuterit|Koha e seancës|Pista|Instrumentet|Pedalet|Balanca e frenave|Përmbys friksionin|Gomat|Frenat|Presioni|Temperatura|Synimi|Gaz|Frena|Friksioni|Më e mira|E fundit|Parashikim|XH.|Karburant/xhiro|BOKS|Stërvitje|Kualifikime|Xhiro e shpejtë|Me kohë|Drift|Përshpejtim|Seancë|Poz.|Piloti|Makina|Nr.|Koha e xhiros|Diferenca|E gjithë pista|Klasat|Ngjyrat|Auto|E panjohur|Të buta|Mesatare|Të forta|Për shi|Të ndërmjetme|Të thata|Radari|Klasifikimi|Errësimi|Harta|Fikse|Rrezja|Rrotullimi|Tejdukshmëria|Alarmi|Rishikimi|Regjistro|Faqja|Faqja tjetër|Faqja e mëparshme|Fshih|Lart|Poshtë|Zvogëlo|Rrit|Zbato|Mbaje shtypur për ta shfaqur|Rrethor|Timoni|Tasti|Veprimi|Shtyp një buton|Fshi|Anulo|Caktuar|Në përdorim|Gabim|Shiko prapa|Pamjet anësore|Normal|Anasjelltas|Tërhiq me maus|U krye|Turbullimi|Shkalla|Rivendos|Gara|Me dorë|Konsumi|Nevojiten|Rezervuari|Rezerva|Xhiro|Vetëm gjatë garës|Diferencat|Klasifikimi|Elektronika|Ndalimi në bokse|Harta e motorit|Frenimi me motor|Dritat|Fshirëset|Sinjali i kthimit|Kufizuesi i bokseve|Strategjia e bokseve|Shto karburant|Përbërja|Pa ndryshim|Krahu|Riparimi|Karroceria|Pezullimi|Motori|Kapja|Ajri|Era|Cilësimet e makinës|Ndezur|Fikur|Drejtimi i lëvizjes lart|Dukshmëria e rrjetës|Kthesë|Majtas|Djathtas|Koha totale|Intervali|Kamera|Profili|Llogaritësi|Vertikal|Burimi|Zyrtar|Lëvizje|Ngjyrat e klasave vlejnë vetëm në seanca me shumë klasa.|Pamja bllokohet te Elektronika dhe Strategjia e pit-stopit.|Shënim: të njëjtat butona për MFD dhe për të parë përreth|Gara (min) × 60 ÷ Kualifikime / Më e mira (s) = Xhirot|Xhirot: Rrumbullakos lart (+1: Auto / Me dorë)|Xhirot × Konsumi (L/Xhiro) = Karburanti (L) · Rrumbullakos lart|Përditësim i disponueshëm|Kontrollo për përditësime|Duke kontrolluar…|Versioni më i fundit|Kontrolli i përditësimeve dështoi|Versionet GitHub|Përditësimet OverTake|Punë boshe para nisjes|Cilësimet|Gjuha|Kontrast i lartë|Gjatë drejtimit, llogaritësi shfaqet vetëm në kualifikime.|Gamepad|Profilet|Ruaj renditjen aktuale|Ruaj si të ri|Shkruaj një emër të shkurtër.|Emri është në përdorim.|Fshi|Mbishkruaj|Zbato për këtë makinë|Rikthe renditjen fillestare të MyHud|Cakto si standard për makinat e reja|Makina të reja|Presioni i turbos|Forca e FFB|U ruajt|U zbatua",
+  sk="sk|Slovenčina|Menu|Prvky|Skratky|Rozloženie|Palivo|Časy|Pozícia|Kolá|Stopky|Hodiny PC|Čas relácie|Trať|Budíky|Pedále|Rozdelenie brzdnej sily|Obrátiť spojku|Pneumatiky|Brzdy|Tlak|Teplota|Cieľ|Plyn|Brzda|Spojka|Najlepšie|Posledné|Odhad|KOLÁ|Palivo/kolo|BOX|Tréning|Kvalifikácia|Rýchle kolo|Časovka|Drift|Šprint|Relácia|Poz.|Jazdec|Auto|Č.|Čas kola|Rozdiel|Celá trať|Triedy|Farby|Auto|Neznáma|Mäkké|Stredné|Tvrdé|Dažďové|Prechodné|Suché|Radar|Poradie|Stmavenie|Mapa|Pevná|Dosah|Otočenie|Priehľadnosť|Výstraha|Záznam|Uložiť|Strana|Ďalšia strana|Predchádzajúca strana|Skryť|Hore|Dole|Znížiť|Zvýšiť|Použiť|Zobraziť pri podržaní|Okrúhly|Volant|Kláves|Funkcia|Stlač tlačidlo|Vymazať|Zrušiť|Priradené|Už obsadené|Chyba|Pohľad dozadu|Pohľad do strán|Normálne|Obrátene|Presúvať myšou|Hotovo|Rozmazanie|Mierka|Obnoviť|Preteky|Ručne|Spotreba|Potrebné palivo|Nádrž|Rezerva|Kolo|Len počas jazdy|Odstupy|Celkové poradie|Elektronika|Zastávka v boxoch|Mapa motora|Brzdenie motorom|Svetlá|Stierače|Smerovka|Obmedzovač v boxoch|Stratégia boxov|Doplniť palivo|Zmes|Bez zmeny|Krídlo|Oprava|Karoséria|Zavesenie|Motor|Priľnavosť|Vzduch|Vietor|Nastavenia auta|Zap.|Vyp.|Smer jazdy nahor|Krytie mriežky|Zákruta|Vľavo|Vpravo|Celkový čas|Odstup|Kamera|Profil|Kalkulačka|Zvislo|Zdroj|Oficiálne|Posun|Farby tried platia iba v reláciách s viacerými triedami.|Pohľad je blokovaný v elektronike a stratégii boxov.|Poznámka: rovnaké tlačidlá pre MFD a rozhliadanie sa|Preteky (min) × 60 ÷ Kvalifikácia / Najlepšie (s) = Kolá|Kolá: Zaokrúhli nahor (+1: Auto / Ručne)|Kolá × Spotreba (L/Kolo) = Palivo (L) · Zaokrúhli nahor|Dostupná aktualizácia|Skontrolovať aktualizácie|Kontrola…|Aktuálna verzia|Kontrola aktualizácií zlyhala|Vydania GitHub|Aktualizácie OverTake|Voľnobeh pred štartom|Nastavenia|Jazyk|Vysoký kontrast|Počas jazdy je kalkulačka viditeľná iba v kvalifikácii.|Gamepad|Predvoľby|Uložiť aktuálne rozloženie|Uložiť ako novú|Zadajte krátky názov.|Názov už existuje.|Vymazať|Prepísať|Použiť pre toto auto|Obnoviť pôvodné rozloženie MyHud|Nastaviť ako predvolené pre nové autá|Nové autá|Plniaci tlak|Sila FFB|Uložené|Použité",
+  sl="sl|Slovenščina|Meni|Gradniki|Bližnjice|Razpored|Gorivo|Časi|Položaj|Krogi|Štoparica|Ura računalnika|Čas seje|Steza|Merilniki|Pedala|Porazdelitev zaviranja|Obrni sklopko|Pnevmatike|Zavore|Tlak|Temperatura|Cilj|Plin|Zavora|Sklopka|Najboljši|Zadnji|Napoved|KR.|Gorivo/krog|BOKSI|Trening|Kvalifikacije|Hitri krog|Na čas|Drift|Pospeševanje|Seja|Pol.|Voznik|Avto|Št.|Čas kroga|Razlika|Celotna steza|Razredi|Barve|Samodejno|Neznan|Mehke|Srednje|Trde|Dežne|Vmesne|Suhe|Radar|Razvrstitev|Zatemnitev|Zemljevid|Fiksen|Doseg|Zasuk|Prosojnost|Opozorilo|Posnetek|Snemaj|Stran|Naslednja stran|Prejšnja stran|Skrij|Gor|Dol|Zmanjšaj|Povečaj|Uporabi|Drži za prikaz|Okrogel|Volan|Tipka|Dejanje|Pritisni gumb|Počisti|Prekliči|Dodeljeno|Že zasedeno|Napaka|Pogled nazaj|Stranski pogled|Običajno|Obrnjeno|Povleci z miško|Končano|Zameglitev|Merilo|Ponastavi|Dirka|Ročno|Poraba|Potrebno|Rezervoar|Rezerva|Krog|Samo med vožnjo|Razmiki|Skupni vrstni red|Elektronika|Postanek v boksih|Mapa motorja|Zaviranje z motorjem|Luči|Brisalci|Smernik|Omejevalnik v boksih|Strategija postankov|Dolij gorivo|Zmes|Brez menjave|Krilce|Popravilo|Karoserija|Vzmetenje|Motor|Oprijem|Zrak|Veter|Nastavitve vozila|Vklop|Izklop|Smer vožnje navzgor|Neprosojnost mreže|Zavoj|Levo|Desno|Skupni čas|Razmik|Kamera|Profil|Kalkulator|Navpično|Vir|Uradno|Drsenje|Barve razredov veljajo le v sejah z več razredi.|Pogled je blokiran v elektroniki in strategiji postanka.|Opomba: isti gumbi za MFD in za ogledovanje okoli|Dirka (min) × 60 ÷ Kvalifikacije / Najboljši (s) = Krogi|Krogi: Zaokroži navzgor (+1: Samodejno / Ročno)|Krogi × Poraba (L/Krog) = Gorivo (L) · Zaokroži navzgor|Na voljo je posodobitev|Preveri posodobitve|Preverjanje…|Najnovejša različica|Preverjanje posodobitev ni uspelo|Izdaje GitHub|Posodobitve OverTake|Prosti tek pred startom|Nastavitve|Jezik|Visok kontrast|Med vožnjo je kalkulator viden le v kvalifikacijah.|Igralni plošček|Predloge|Shrani trenutno postavitev|Shrani kot novo|Vnesite kratko ime.|Ime je že v uporabi.|Izbriši|Prepiši|Uporabi za ta avto|Obnovi privzeto postavitev MyHud|Nastavi kot privzeto za nove avtomobile|Novi avtomobili|Tlak turbine|Moč FFB|Shranjeno|Uporabljeno",
+  fi="fi|Suomi|Valikko|Osiot|Painikkeet|Asettelu|Polttoaine|Ajat|Sijoitus|Kierrokset|Sekuntikello|Tietokoneen kello|Jakson kello|Rata|Mittarit|Polkimet|Jarrutasapaino|Käännä kytkin|Renkaat|Jarrut|Paine|Lämpötila|Tavoite|Kaasu|Jarru|Kytkin|Paras|Viimeisin|Arvio|KRS|Polttoaine/krs|VARIKKO|Harjoitus|Aika-ajo|Nopea kierros|Kelloa vastaan|Driftaus|Kiihdytys|Jakso|Sija|Kuljettaja|Auto|Nro|Kierrosaika|Ero|Koko rata|Luokat|Värit|Auto|Tuntematon|Pehmeät|Keskikovat|Kovat|Sade|Välikeli|Kuiva|Tutka|Tulostaulu|Tummennus|Kartta|Kiinteä|Kantama|Kierto|Läpinäkyvyys|Varoitus|Uusinta|Tallenna|Sivu|Seuraava sivu|Edellinen sivu|Piilota|Ylös|Alas|Vähennä|Lisää|Käytä|Näytä pitämällä pohjassa|Pyöreä|Ratti|Näppäin|Toiminto|Paina painiketta|Tyhjennä|Peruuta|Määritetty|Jo käytössä|Virhe|Katso taakse|Sivunäkymät|Normaali|Käänteinen|Vedä hiirellä|Valmis|Sumennus|Skaala|Palauta|Kilpailu|Käsin|Kulutus|Tarve|Säiliö|Vara|Kierros|Vain ajon aikana|Aikaerot|Yhteistulos|Elektroniikka|Varikkokäynti|Moottorikartta|Moottorijarru|Valot|Pyyhkimet|Vilkku|Varikkorajoitin|Varikkostrategia|Lisättävä polttoaine|Seos|Ei vaihtoa|Siipi|Korjaus|Kori|Jousitus|Moottori|Pito|Ilma|Tuuli|Auton asetukset|Päällä|Pois|Ajosuunta ylös|Ruudukon peittävyys|Mutka|Vasemmalle|Oikealle|Kokonaisaika|Väli|Kamera|Profiili|Laskin|Pystysuora|Lähde|Virallinen|Vieritys|Luokkavärit toimivat vain moniluokkaisissa istunnoissa.|Katseenohjaus on estetty elektroniikka- ja varikkostrategiasivuilla.|Huomio: samat painikkeet MFD:lle ja ympärilleen katsomiseen|Kilpailu (min) × 60 ÷ Aika-ajo / Paras (s) = Kierrokset|Kierrokset: Pyöristä ylöspäin (+1: Auto / Käsin)|Kierrokset × Kulutus (L/Kierros) = Polttoaine (L) · Pyöristä ylöspäin|Päivitys saatavilla|Tarkista päivitykset|Tarkistetaan…|Ajan tasalla|Päivitysten tarkistus epäonnistui|GitHub-julkaisut|OverTake-päivitykset|Tyhjäkäynti ennen lähtöä|Asetukset|Kieli|Suuri kontrasti|Ajon aikana laskuri näkyy vain aika-ajossa.|Peliohjain|Profiilit|Tallenna nykyinen asettelu|Tallenna uutena|Anna lyhyt nimi.|Nimi on jo käytössä.|Poista|Korvaa|Käytä tässä autossa|Palauta MyHudin oletusasettelu|Aseta uusien autojen oletukseksi|Uudet autot|Ahtopaine|FFB-voimakkuus|Tallennettu|Käytössä",
+  sv="sv|Svenska|Meny|Paneler|Knappar|Layout|Bränsle|Tider|Placering|Varv|Stoppur|Datorklocka|Passklocka|Bana|Mätare|Pedaler|Bromsbalans|Invertera koppling|Däck|Bromsar|Tryck|Temperatur|Mål|Gas|Broms|Koppling|Bästa|Senaste|Prognos|VARV|Bränsle/varv|DEPÅ|Träning|Kval|Snabbvarv|Tidkörning|Drift|Dragracing|Pass|Plats|Förare|Bil|Nr|Varvtid|Skillnad|Hela banan|Klasser|Färger|Auto|Okänd|Mjuka|Medel|Hårda|Regn|Mellan|Torrt|Radar|Ställning|Nedtoning|Karta|Fast|Räckvidd|Rotation|Genomskinlighet|Varning|Repris|Spela in|Sida|Nästa sida|Föregående sida|Dölj|Upp|Ner|Minska|Öka|Verkställ|Håll inne för att visa|Rund|Ratt|Tangent|Funktion|Tryck på en knapp|Rensa|Avbryt|Tilldelad|Redan upptagen|Fel|Titta bakåt|Sidovyer|Normal|Omvänd|Dra med musen|Klar|Oskärpa|Skala|Återställ|Lopp|Manuellt|Förbrukning|Behov|Tank|Reserv|Varv|Endast under körning|Avstånd|Totalt|Elektronik|Depåstopp|Motormapp|Motorbroms|Ljus|Vindrutetorkare|Blinkers|Depåbegränsare|Depåstrategi|Bränsle att fylla på|Gummiblandning|Inget byte|Vinge|Reparation|Kaross|Hjulupphängning|Motor|Grepp|Luft|Vind|Bilinställningar|På|Av|Körriktning uppåt|Rutnätets opacitet|Kurva|Vänster|Höger|Totaltid|Intervall|Kamera|Profil|Kalkylator|Vertikal|Källa|Officiell|Rulla|Klassfärger gäller bara i sessioner med flera klasser.|Blickstyrning är blockerad i Elektronik och Depåstrategi.|Obs: samma knappar för MFD och för att se sig omkring|Lopp (min) × 60 ÷ Kval / Bästa (s) = Varv|Varv: Avrunda uppåt (+1: Auto / Manuellt)|Varv × Förbrukning (L/Varv) = Bränsle (L) · Avrunda uppåt|Uppdatering tillgänglig|Sök efter uppdateringar|Söker…|Uppdaterad|Kunde inte söka efter uppdateringar|GitHub-versioner|OverTake-uppdateringar|Tomgång före start|Inställningar|Språk|Hög kontrast|Under körning visas kalkylatorn bara under kvalet.|Handkontroll|Profiler|Spara aktuell layout|Spara som ny|Ange ett kort namn.|Namnet används redan.|Ta bort|Skriv över|Använd för den här bilen|Återställ MyHud-standard|Använd som standard för nya bilar|Nya bilar|Laddtryck|FFB-styrka|Sparad|Tillämpad",
+  tr="tr|Türkçe|Menü|Öğeler|Tuşlar|Düzen|Yakıt|Zamanlar|Sıra|Turlar|Kronometre|Bilgisayar saati|Seans saati|Pist|Göstergeler|Pedallar|Fren dengesi|Debriyajı ters çevir|Lastikler|Frenler|Basınç|Sıcaklık|Hedef|Gaz|Fren|Debriyaj|En iyi|Son|Tahmin|TUR|Yakıt/tur|PİT|Antrenman|Sıralama|Hızlı tur|Zamana karşı|Drift|Kalkış|Seans|Sıra|Sürücü|Araç|No.|Tur zamanı|Fark|Tüm pist|Sınıflar|Renkler|Otomatik|Bilinmiyor|Yumuşak|Orta|Sert|Yağmur|Geçiş|Kuru|Radar|Sıralama|Karartma|Harita|Sabit|Menzil|Döndürme|Şeffaflık|Uyarı|Tekrar|Kaydet|Sayfa|Sonraki sayfa|Önceki sayfa|Gizle|Yukarı|Aşağı|Azalt|Artır|Uygula|Göstermek için basılı tut|Yuvarlak|Direksiyon|Tuş|İşlev|Bir tuşa bas|Sil|İptal|Atandı|Zaten kullanımda|Hata|Arkaya bak|Yan görünümler|Normal|Ters|Fareyle sürükle|Bitti|Bulanıklık|Ölçek|Sıfırla|Yarış|Elle|Tüketim|Gereken|Depo|Yedek|Tur|Yalnızca canlı seansta|Farklar|Genel sıralama|Elektronik|Pit stop|Motor haritası|Motor freni|Farlar|Silecekler|Sinyal|Pit hız sınırı|Pit stratejisi|Eklenecek yakıt|Hamur|Değişiklik yok|Kanat|Onarım|Kaporta|Süspansiyon|Motor|Yol tutuşu|Hava|Rüzgâr|Araç ayarları|Açık|Kapalı|Sürüş yönü yukarı|Izgara opaklığı|Viraj|Sol|Sağ|Toplam süre|Aralık|Kamera|Profil|Hesaplayıcı|Dikey|Kaynak|Resmî|Kaydır|Sınıf renkleri yalnızca çok sınıflı seanslarda geçerlidir.|Elektronik ve Pit Stratejisi ekranlarında bakış engellenir.|Not: MFD ve etrafa bakma için aynı düğmeler|Yarış (min) × 60 ÷ Sıralama / En iyi (s) = Turlar|Turlar: Yukarı yuvarla (+1: Otomatik / Elle)|Turlar × Tüketim (L/Tur) = Yakıt (L) · Yukarı yuvarla|Güncelleme mevcut|Güncellemeleri denetle|Denetleniyor…|Güncel|Güncellemeler denetlenemedi|GitHub sürümleri|OverTake güncellemeleri|Start öncesi rölanti|Ayarlar|Dil|Yüksek karşıtlık|Sürüş sırasında hesap makinesi yalnızca sıralama turlarında görünür.|Oyun kolu|Profiller|Geçerli düzeni kaydet|Yeni olarak kaydet|Kısa bir ad girin.|Ad zaten kullanımda.|Sil|Üzerine yaz|Bu araca uygula|MyHud varsayılanını geri yükle|Yeni araçlar için varsayılan yap|Yeni araçlar|Turbo basıncı|FFB gücü|Kaydedildi|Uygulandı",
+  el="el|Ελληνικά|Μενού|Στοιχεία|Πλήκτρα|Διάταξη|Καύσιμα|Χρόνοι|Θέση|Γύροι|Χρονόμετρο|Ρολόι υπολογιστή|Χρόνος περιόδου|Πίστα|Όργανα|Πεντάλ|Κατανομή πέδησης|Αντιστροφή συμπλέκτη|Ελαστικά|Φρένα|Πίεση|Θερμοκρασία|Στόχος|Γκάζι|Φρένο|Συμπλέκτης|Καλύτερος|Τελευταίος|Πρόβλεψη|ΓΥΡ.|Καύσιμο/γύρο|ΠΙΤ|Δοκιμές|Κατατακτήριες|Γρήγορος γύρος|Χρονομέτρηση|Ντριφτ|Επιτάχυνση|Περίοδος|Θέση|Οδηγός|Αυτοκίνητο|Αρ.|Χρόνος γύρου|Διαφορά|Ολόκληρη πίστα|Κατηγορίες|Χρώματα|Αυτόματο|Άγνωστη|Μαλακά|Μεσαία|Σκληρά|Βροχής|Ενδιάμεσα|Στεγνά|Ραντάρ|Κατάταξη|Σκίαση|Χάρτης|Σταθερός|Εμβέλεια|Περιστροφή|Διαφάνεια|Προειδοποίηση|Επανάληψη|Εγγραφή|Σελίδα|Επόμενη σελίδα|Προηγούμενη σελίδα|Απόκρυψη|Πάνω|Κάτω|Μείωση|Αύξηση|Εφαρμογή|Κράτημα για εμφάνιση|Στρογγυλό|Τιμόνι|Πλήκτρο|Ενέργεια|Πατήστε κουμπί|Διαγραφή|Ακύρωση|Ανατέθηκε|Σε χρήση|Σφάλμα|Πίσω όψη|Πλευρικές όψεις|Κανονικά|Αντίστροφα|Σύρετε με το ποντίκι|Τέλος|Θόλωση|Κλίμακα|Επαναφορά|Αγώνας|Χειροκίνητα|Κατανάλωση|Απαιτούνται|Ρεζερβουάρ|Απόθεμα|Γύρος|Μόνο σε ζωντανή περίοδο|Διαφορές|Γενική κατάταξη|Ηλεκτρονικά|Στάση στα πιτ|Χάρτης κινητήρα|Πέδηση κινητήρα|Φώτα|Υαλοκαθαριστήρες|Φλας|Περιοριστής πιτ|Στρατηγική πιτ|Προσθήκη καυσίμου|Γόμα|Χωρίς αλλαγή|Αεροτομή|Επισκευή|Αμάξωμα|Ανάρτηση|Κινητήρας|Πρόσφυση|Αέρας|Άνεμος|Ρυθμίσεις αυτοκινήτου|Ενεργό|Ανενεργό|Κατεύθυνση κίνησης προς τα πάνω|Αδιαφάνεια πλέγματος|Στροφή|Αριστερά|Δεξιά|Συνολικός χρόνος|Διαφορά|Κάμερα|Προφίλ|Υπολογιστής|Κατακόρυφα|Πηγή|Επίσημο|Κύλιση|Τα χρώματα κατηγοριών ισχύουν μόνο σε περιόδους πολλών κατηγοριών.|Η θέα μπλοκάρεται στα Ηλεκτρονικά και στη Στρατηγική πιτ.|Σημείωση: τα ίδια κουμπιά για το MFD και για να κοιτάτε γύρω|Αγώνας (min) × 60 ÷ Κατατακτήριες / Καλύτερος (s) = Γύροι|Γύροι: Στρογγυλοποίηση προς τα πάνω (+1: Αυτόματο / Χειροκίνητα)|Γύροι × Κατανάλωση (L/Γύρος) = Καύσιμα (L) · Στρογγυλοποίηση προς τα πάνω|Διαθέσιμη ενημέρωση|Έλεγχος ενημερώσεων|Έλεγχος…|Ενημερωμένο|Αποτυχία ελέγχου ενημερώσεων|Εκδόσεις GitHub|Ενημερώσεις OverTake|Ρελαντί πριν την εκκίνηση|Ρυθμίσεις|Γλώσσα|Υψηλή αντίθεση|Κατά την οδήγηση, η αριθμομηχανή εμφανίζεται μόνο στις κατατακτήριες δοκιμές.|Χειριστήριο|Προφίλ|Αποθήκευση τρέχουσας διάταξης|Αποθήκευση ως νέο|Δώστε σύντομο όνομα.|Το όνομα χρησιμοποιείται ήδη.|Διαγραφή|Αντικατάσταση|Εφαρμογή σε αυτό το όχημα|Επαναφορά προεπιλογής MyHud|Ορισμός ως προεπιλογής για νέα οχήματα|Νέα οχήματα|Πίεση τούρμπο|Ένταση FFB|Αποθηκεύτηκε|Εφαρμόστηκε",
+  be="be|Беларуская|Меню|Элементы|Клавішы|Макет|Паліва|Час|Пазіцыя|Кругі|Секундамер|Гадзіннік ПК|Час сесіі|Траса|Прыборы|Педалі|Баланс тармазоў|Інвертаваць счапленне|Шыны|Тармазы|Ціск|Тэмпература|Аптымум|Газ|Тормаз|Счапленне|Найлепшы|Апошні|Прагноз|КРУГ|Паліва/круг|БОКСЫ|Трэніроўка|Кваліфікацыя|Хуткі круг|На час|Дрыфт|Драг|Сесія|Паз.|Кіроўца|Аўто|№|Час круга|Розніца|Уся траса|Класы|Колеры|Аўта|Невядомы|Мяккія|Сярэднія|Цвёрдыя|Дажджавыя|Прамежкавыя|Сухія|Радар|Табліца|Зацямненне|Карта|Нерухомая|Радыус|Паварот|Празрыстасць|Папярэджанне|Паўтор|Запісваць|Старонка|Наступная старонка|Папярэдняя старонка|Схаваць|Уверх|Уніз|Зменшыць|Павялічыць|Ужыць|Утрымліваць для паказу|Круглы|Руль|Клавіша|Дзеянне|Націсніце кнопку|Ачысціць|Скасаваць|Прызначана|Ужо занята|Памылка|Погляд назад|Погляд убок|Звычайна|Наадварот|Перацягнуць мышшу|Гатова|Размыццё|Маштаб|Скінуць|Гонка|Уручную|Выдатак|Патрэбна|Бак|Запас|Круг|Толькі падчас заезду|Інтэрвалы|Агульны залік|Электроніка|Піт-стоп|Карта рухавіка|Тармажэнне рухавіком|Фары|Шклоачышчальнікі|Паказальнік павароту|Абмежавальнік у боксах|Стратэгія піт-стопу|Даліць паліва|Склад шын|Без змен|Антыкрыло|Рамонт|Кузаў|Падвеска|Рухавік|Счапленне|Паветра|Вецер|Налады аўто|Укл.|Выкл.|Кірунак руху ўверх|Непразрыстасць сеткі|Паварот|Налева|Направа|Агульны час|Інтэрвал|Камера|Профіль|Калькулятар|Вертыкальна|Крыніца|Афіцыйна|Пракрутка|Колеры класаў дзейнічаюць толькі ў шматкласавых сесіях.|Агляд заблакаваны ў электроніцы і стратэгіі піт-стопу.|Заўвага: тыя ж кнопкі для MFD і агляду вакол|Гонка (min) × 60 ÷ Кваліфікацыя / Найлепшы (s) = Кругі|Кругі: Акругліць уверх (+1: Аўта / Уручную)|Кругі × Выдатак (L/Круг) = Паліва (L) · Акругліць уверх|Даступна абнаўленне|Праверыць абнаўленні|Праверка…|Актуальная версія|Не ўдалося праверыць абнаўленні|Выпускі GitHub|Абнаўленні OverTake|Халасты ход перад стартам|Налады|Мова|Высокая кантраснасць|Падчас руху калькулятар бачны толькі ў кваліфікацыі.|Геймпад|Профілі|Захаваць бягучы макет|Захаваць як новы|Увядзіце кароткую назву.|Назва ўжо існуе.|Выдаліць|Перазапісаць|Ужыць для гэтага аўто|Аднавіць стандартны макет MyHud|Зрабіць стандартным для новых аўто|Новыя аўто|Ціск наддуву|Сіла FFB|Захавана|Ужыта",
+  bg="bg|Български|Меню|Елементи|Бутони|Подредба|Гориво|Времена|Позиция|Обиколки|Хронометър|Часовник на ПК|Време на сесията|Писта|Уреди|Педали|Баланс на спирачките|Обърни съединителя|Гуми|Спирачки|Налягане|Температура|Цел|Газ|Спирачка|Съединител|Най-добра|Последна|Прогноза|ОБ.|Гориво/об.|БОКС|Тренировка|Квалификация|Бърза обиколка|За време|Дрифт|Драг|Сесия|Поз.|Пилот|Кола|№|Време за обиколка|Разлика|Цяло трасе|Класове|Цветове|Авто|Неизвестен|Меки|Средни|Твърди|За дъжд|Междинни|За сухо|Радар|Класиране|Затъмняване|Карта|Неподвижна|Обхват|Завъртане|Прозрачност|Предупреждение|Повторение|Записвай|Страница|Следваща страница|Предишна страница|Скрий|Нагоре|Надолу|Намали|Увеличи|Приложи|Задръж за показване|Кръгъл|Волан|Клавиш|Действие|Натиснете бутон|Изчисти|Отказ|Зададено|Вече е заето|Грешка|Поглед назад|Поглед встрани|Нормално|Обратно|Премести с мишката|Готово|Размазване|Мащаб|Нулирай|Състезание|Ръчно|Разход|Необходимо|Резервоар|Резерв|Обиколка|Само на живо|Разлики|Общо класиране|Електроника|Питстоп|Карта на двигателя|Моторна спирачка|Фарове|Чистачки|Мигач|Ограничител в бокса|Стратегия за бокса|Добавяне на гориво|Смес|Без смяна|Крило|Ремонт|Каросерия|Окачване|Двигател|Сцепление|Въздух|Вятър|Настройки на колата|Вкл.|Изкл.|Посока на движение нагоре|Непрозрачност на мрежата|Завой|Наляво|Надясно|Общо време|Интервал|Камера|Профил|Калкулатор|Вертикално|Източник|Официално|Превъртане|Цветовете на класовете важат само в сесии с няколко класа.|Оглеждането е блокирано в Електроника и Стратегия за бокса.|Забележка: същите бутони за MFD и за оглеждане|Състезание (min) × 60 ÷ Квалификация / Най-добра (s) = Обиколки|Обиколки: Закръгли нагоре (+1: Авто / Ръчно)|Обиколки × Разход (L/Обиколка) = Гориво (L) · Закръгли нагоре|Налична актуализация|Провери за обновления|Проверка…|Актуална версия|Неуспешна проверка за обновления|Версии в GitHub|Обновления в OverTake|Празен ход преди старта|Настройки|Език|Висок контраст|По време на шофиране калкулаторът се вижда само в квалификацията.|Геймпад|Профили|Запази текущата подредба|Запази като нов|Въведете кратко име.|Името вече се използва.|Изтрий|Презапиши|Приложи за тази кола|Възстанови стандартната подредба на MyHud|Задай по подразбиране за нови коли|Нови коли|Турбо налягане|Сила на FFB|Запазено|Приложено",
+  kk="kk|Қазақша|Мәзір|Бөліктер|Пернелер|Орналасу|Отын|Уақыт|Орын|Айналымдар|Секундомер|Компьютер сағаты|Сессия уақыты|Трасса|Аспаптар|Педальдар|Тежегіш теңгерімі|Іліністі кері бұру|Шиналар|Тежегіштер|Қысым|Температура|Мақсат|Газ|Тежегіш|Ілініс|Үздік|Соңғы|Болжам|АЙН.|Отын/айналым|БОКС|Жаттығу|Іріктеу|Жылдам айналым|Уақытқа жарыс|Дрифт|Үдеу|Сессия|Орын|Жүргізуші|Көлік|№|Айналым уақыты|Айырма|Толық трасса|Санаттар|Түстер|Авто|Белгісіз|Жұмсақ|Орташа|Қатты|Жаңбыр|Аралық|Құрғақ|Радар|Кесте|Күңгірттеу|Карта|Бекітілген|Ауқым|Бұру|Мөлдірлік|Ескерту|Қайталау|Жазу|Бет|Келесі бет|Алдыңғы бет|Жасыру|Жоғары|Төмен|Азайту|Арттыру|Қолдану|Көрсету үшін басып ұстау|Дөңгелек|Рөл|Перне|Әрекет|Түймені басыңыз|Өшіру|Бас тарту|Тағайындалды|Бос емес|Қате|Артқа қарау|Жанға қарау|Қалыпты|Кері|Тінтуірмен жылжыту|Дайын|Бұлыңғырлық|Масштаб|Қалпына келтіру|Жарыс|Қолмен|Шығын|Қажет|Бак|Қор|Айналым|Тек жарыс кезінде|Аралықтар|Жалпы есеп|Электроника|Пит-стоп|Қозғалтқыш картасы|Қозғалтқышпен тежеу|Шамдар|Әйнек тазалағыштар|Бұрылыс шамы|Пит шектегіші|Пит стратегиясы|Қосылатын отын|Қоспа|Өзгеріссіз|Қанат|Жөндеу|Шанақ|Аспа|Қозғалтқыш|Ілінісу|Ауа|Жел|Көлік баптаулары|Қос.|Өш.|Жүру бағыты жоғары|Тордың көрінуі|Бұрылыс|Солға|Оңға|Жалпы уақыт|Аралық|Камера|Профиль|Калькулятор|Тік|Дереккөз|Ресми|Айналдыру|Сынып түстері тек көпсыныпты сессияларда қолданылады.|Электроника мен пит стратегиясында камера бұғатталады.|Ескертпе: MFD және айналаға қарау үшін бірдей түймелер|Жарыс (min) × 60 ÷ Іріктеу / Үздік (s) = Айналымдар|Айналымдар: Жоғары қарай дөңгелектеу (+1: Авто / Қолмен)|Айналымдар × Шығын (L/Айналым) = Отын (L) · Жоғары қарай дөңгелектеу|Жаңарту қолжетімді|Жаңартуларды тексеру|Тексерілуде…|Соңғы нұсқа|Жаңартуларды тексеру сәтсіз аяқталды|GitHub шығарылымдары|OverTake жаңартулары|Старт алдындағы бос жүріс|Баптаулар|Тіл|Жоғары контраст|Жүріс кезінде калькулятор тек іріктеу кезеңінде көрінеді.|Геймпад|Профильдер|Ағымдағы орналасуды сақтау|Жаңа профильге сақтау|Қысқа атау енгізіңіз.|Бұл атау қолданыста.|Жою|Үстінен жазу|Осы көлікке қолдану|MyHud әдепкі орналасуын қалпына келтіру|Жаңа көліктер үшін әдепкі ету|Жаңа көліктер|Турбо қысымы|FFB күші|Сақталды|Қолданылды",
+  mk="mk|Македонски|Мени|Елементи|Кратенки|Распоред|Гориво|Времиња|Позиција|Кругови|Штоперица|Часовник на ПК|Време на сесија|Патека|Инструменти|Педали|Баланс на сопирачките|Обрати ја спојката|Гуми|Сопирачки|Притисок|Температура|Цел|Гас|Сопирачка|Спојка|Најдобар|Последен|Процена|КР.|Гориво/круг|БОКС|Тренинг|Квалификации|Брз круг|На време|Дрифт|Забрзување|Сесија|Поз.|Возач|Автомобил|Бр.|Време на круг|Разлика|Цела патека|Класи|Бои|Авто|Непозната|Меки|Средни|Тврди|Дождовни|Преодни|Суви|Радар|Пласман|Затемнување|Мапа|Фиксна|Досег|Ротација|Проѕирност|Предупредување|Снимка|Снимај|Страница|Следна страница|Претходна страница|Сокриј|Горе|Долу|Намали|Зголеми|Примени|Држи за приказ|Тркалезен|Волан|Копче|Дејство|Притисни копче|Избриши|Откажи|Доделено|Веќе зафатено|Грешка|Поглед назад|Страничен поглед|Нормално|Обратно|Повлечи со глувчето|Готово|Замаглување|Размер|Ресетирај|Трка|Рачно|Потрошувачка|Потребно|Резервоар|Резерва|Круг|Само во возење|Разлики|Вкупен пласман|Електроника|Стоп во бокс|Мапа на моторот|Моторно сопирање|Светла|Бришачи|Трепкач|Ограничувач во бокс|Стратегија за бокс|Додај гориво|Смеса|Без промена|Крило|Поправка|Каросерија|Суспензија|Мотор|Прилепување|Воздух|Ветер|Поставки на возилото|Вкл.|Искл.|Насока на возење нагоре|Непроѕирност на мрежата|Свиок|Лево|Десно|Вкупно време|Интервал|Камера|Профил|Калкулатор|Вертикално|Извор|Официјално|Лизгање|Боите на класите важат само во сесии со повеќе класи.|Погледот е блокиран во електроника и стратегија за бокс.|Забелешка: исти копчиња за MFD и за гледање наоколу|Трка (min) × 60 ÷ Квалификации / Најдобар (s) = Кругови|Кругови: Заокружи нагоре (+1: Авто / Рачно)|Кругови × Потрошувачка (L/Круг) = Гориво (L) · Заокружи нагоре|Достапно ажурирање|Провери за ажурирања|Проверка…|Најнова верзија|Проверката не успеа|Изданија на GitHub|Ажурирања на OverTake|Празен од пред стартот|Поставки|Јазик|Висок контраст|При возење калкулаторот се прикажува само во квалификациите.|Гејмпад|Профили|Зачувај го тековниот распоред|Зачувај како нов|Внесете кратко име.|Името веќе се користи.|Избриши|Презапиши|Примени на ова возило|Врати го почетниот распоред на MyHud|Постави како стандарден за нови возила|Нови возила|Турбо притисок|Јачина на FFB|Зачувано|Применето",
+  ru="ru|Русский|Меню|Виджеты|Клавиши|Макет|Топливо|Время|Позиция|Круги|Секундомер|Часы ПК|Время сессии|Трасса|Приборы|Педали|Баланс тормозов|Инвертировать сцепление|Шины|Тормоза|Давление|Температура|Оптимум|Газ|Тормоз|Сцепление|Лучший|Последний|Прогноз|КРУГ|Топливо/круг|БОКСЫ|Тренировка|Квалификация|Быстрый круг|На время|Дрифт|Драг|Сессия|Поз.|Пилот|Машина|№|Время круга|Разница|Вся трасса|Классы|Цвета|Авто|Неизвестный|Мягкие|Средние|Жёсткие|Дождевые|Промежуточные|Сухие|Радар|Таблица|Затемнение|Карта|Неподвижная|Радиус|Поворот|Прозрачность|Предупреждение|Повтор|Записывать|Страница|Следующая страница|Предыдущая страница|Скрыть|Вверх|Вниз|Уменьшить|Увеличить|Применить|Удерживать для показа|Круглый|Руль|Клавиша|Действие|Нажмите кнопку|Очистить|Отмена|Назначено|Уже занято|Ошибка|Вид назад|Вид по сторонам|Обычно|Наоборот|Перетащить мышью|Готово|Размытие|Масштаб|Сбросить|Гонка|Вручную|Расход|Требуется|Бак|Запас|Круг|Только во время заезда|Интервалы|Общий зачёт|Электроника|Пит-стоп|Карта двигателя|Торможение двигателем|Фары|Стеклоочистители|Поворотник|Лимитер на пит-лейне|Стратегия пит-стопа|Долить топливо|Состав шин|Без замены|Антикрыло|Ремонт|Кузов|Подвеска|Двигатель|Сцепление|Воздух|Ветер|Настройки машины|Вкл.|Выкл.|Направление движения вверх|Непрозрачность сетки|Поворот|Влево|Вправо|Общее время|Интервал|Камера|Профиль|Калькулятор|Вертикально|Источник|Официально|Прокрутка|Цвета классов действуют только в многоклассовых сессиях.|Обзор заблокирован в электронике и стратегии пит-стопа.|Примечание: одни и те же кнопки для MFD и обзора|Гонка (min) × 60 ÷ Квалификация / Лучший (s) = Круги|Круги: Округлить вверх (+1: Авто / Вручную)|Круги × Расход (L/Круг) = Топливо (L) · Округлить вверх|Доступно обновление|Проверить обновления|Проверка…|Актуальная версия|Не удалось проверить обновления|Выпуски GitHub|Обновления OverTake|Холостой ход перед стартом|Настройки|Язык|Высокая контрастность|Во время езды калькулятор виден только в квалификации.|Геймпад|Профили|Сохранить текущий макет|Сохранить как новый|Введите короткое имя.|Имя уже занято.|Удалить|Перезаписать|Применить к этой машине|Вернуть стандартный макет MyHud|Использовать по умолчанию для новых машин|Новые машины|Давление наддува|Сила FFB|Сохранено|Применено",
+  sr="sr|Српски|Мени|Елементи|Пречице|Распоред|Гориво|Времена|Позиција|Кругови|Штоперица|Сат рачунара|Време сесије|Стаза|Инструменти|Педале|Баланс кочница|Обрни квачило|Гуме|Кочнице|Притисак|Температура|Циљ|Гас|Кочница|Квачило|Најбољи|Последњи|Процена|КР.|Гориво/круг|БОКС|Тренинг|Квалификације|Брзи круг|На време|Дрифт|Убрзање|Сесија|Поз.|Возач|Ауто|Бр.|Време круга|Разлика|Цела стаза|Класе|Боје|Ауто|Непозната|Меке|Средње|Тврде|Кишне|Прелазне|Суве|Радар|Пласман|Затамњење|Мапа|Фиксна|Домет|Ротација|Провидност|Упозорење|Снимак|Сними|Страница|Следећа страница|Претходна страница|Сакриј|Горе|Доле|Смањи|Повећај|Примени|Држи за приказ|Округли|Волан|Тастер|Радња|Притисни дугме|Обриши|Откажи|Додељено|Заузето|Грешка|Поглед назад|Бочни погледи|Нормално|Обрнуто|Превуци мишем|Готово|Замућење|Размера|Врати поставке|Трка|Ручно|Потрошња|Потребно|Резервоар|Резерва|Круг|Само током вожње|Размаци|Укупни пласман|Електроника|Улазак у бокс|Мапа мотора|Кочење мотором|Светла|Брисачи|Мигавац|Ограничавач у боксу|Стратегија бокса|Додај гориво|Смеша|Без промене|Крило|Поправка|Каросерија|Вешање|Мотор|Приањање|Ваздух|Ветар|Подешавања возила|Укљ.|Искљ.|Смер вожње нагоре|Непрозирност мреже|Кривина|Лево|Десно|Укупно време|Размак|Камера|Профил|Калкулатор|Усправно|Извор|Званично|Померање|Боје класа важе само у сесијама са више класа.|Поглед је блокиран у електроници и стратегији бокса.|Напомена: исте тастере за MFD и поглед около себе|Трка (min) × 60 ÷ Квалификације / Најбољи (s) = Кругови|Кругови: Заокружи навише (+1: Ауто / Ручно)|Кругови × Потрошња (L/Круг) = Гориво (L) · Заокружи навише|Доступно ажурирање|Провери ажурирања|Провера…|Најновија верзија|Провера ажурирања није успела|GitHub издања|OverTake ажурирања|Празан ход пре старта|Подешавања|Језик|Висок контраст|Током вожње калкулатор је видљив само у квалификацијама.|Гејмпад|Профили|Сачувај тренутни распоред|Сачувај као нови|Унесите кратко име.|Име већ постоји.|Обриши|Препиши|Примени на овај ауто|Врати почетни распоред MyHud|Постави као подразумевано за нова возила|Нова возила|Притисак турбине|Јачина FFB-а|Сачувано|Примењено",
+  uk="uk|Українська|Меню|Елементи|Клавіші|Макет|Пальне|Час|Позиція|Кола|Секундомір|Годинник ПК|Час сесії|Траса|Прилади|Педалі|Баланс гальм|Інвертувати зчеплення|Шини|Гальма|Тиск|Температура|Оптимум|Газ|Гальмо|Зчеплення|Найкраще|Останнє|Прогноз|КІЛ|Пальне/коло|БОКСИ|Тренування|Кваліфікація|Швидке коло|На час|Дрифт|Драг|Сесія|Поз.|Пілот|Авто|№|Час кола|Різниця|Уся траса|Класи|Кольори|Авто|Невідомий|М’які|Середні|Тверді|Дощові|Проміжні|Сухі|Радар|Таблиця|Затемнення|Мапа|Нерухома|Дальність|Поворот|Прозорість|Попередження|Повтор|Записувати|Сторінка|Наступна сторінка|Попередня сторінка|Сховати|Вгору|Вниз|Зменшити|Збільшити|Застосувати|Утримувати для показу|Кругле|Кермо|Клавіша|Дія|Натисніть кнопку|Очистити|Скасувати|Призначено|Вже зайнято|Помилка|Погляд назад|Погляд убік|Звичайно|Навпаки|Перетягнути мишею|Готово|Розмиття|Масштаб|Скинути|Перегони|Вручну|Витрата|Потрібно|Бак|Запас|Коло|Лише під час заїзду|Інтервали|Загальний залік|Електроніка|Піт-стоп|Карта двигуна|Гальмування двигуном|Фари|Склоочисники|Покажчик повороту|Обмежувач у боксах|Стратегія піт-стопу|Долити пальне|Склад шин|Без змін|Антикрило|Ремонт|Кузов|Підвіска|Двигун|Зчеплення|Повітря|Вітер|Налаштування авто|Увімк.|Вимк.|Напрямок руху вгорі|Непрозорість сітки|Поворот|Ліворуч|Праворуч|Загальний час|Інтервал|Камера|Профіль|Калькулятор|Вертикально|Джерело|Офіційно|Прокручування|Кольори класів діють лише в багатокласових сесіях.|Огляд заблоковано в електроніці та стратегії піт-стопу.|Примітка: одні й ті самі кнопки для MFD та огляду|Перегони (min) × 60 ÷ Кваліфікація / Найкраще (s) = Кола|Кола: Округлити вгору (+1: Авто / Вручну)|Кола × Витрата (L/Коло) = Пальне (L) · Округлити вгору|Доступне оновлення|Перевірити оновлення|Перевірка…|Актуальна версія|Не вдалося перевірити оновлення|Випуски GitHub|Оновлення OverTake|Холостий хід перед стартом|Налаштування|Мова|Висока контрастність|Під час їзди калькулятор видно лише у кваліфікації.|Геймпад|Профілі|Зберегти поточний макет|Зберегти як новий|Введіть коротку назву.|Назва вже зайнята.|Видалити|Перезаписати|Застосувати до цього авто|Відновити стандартний макет MyHud|Зробити типовим для нових авто|Нові авто|Тиск наддуву|Сила FFB|Збережено|Застосовано",
+  ka="ka|ქართული|მენიუ|ელემენტები|ღილაკები|განლაგება|საწვავი|დროები|ადგილი|წრეები|წამზომი|კომპიუტერის საათი|სესიის დრო|ტრასა|მაჩვენებლები|პედლები|მუხრუჭების ბალანსი|გადაბმულობის შებრუნება|საბურავები|მუხრუჭები|წნევა|ტემპერატურა|მიზანი|გაზი|მუხრუჭი|გადაბმულობა|საუკეთესო|ბოლო|პროგნოზი|წრე|საწვავი/წრე|ბოქსი|ვარჯიში|კვალიფიკაცია|სწრაფი წრე|დროზე რბოლა|დრიფტი|აჩქარება|სესია|ადგილი|მძღოლი|მანქანა|№|წრის დრო|სხვაობა|მთელი ტრასა|კლასები|ფერები|ავტო|უცნობი|რბილი|საშუალო|მაგარი|წვიმის|გარდამავალი|მშრალი|რადარი|ცხრილი|ჩაბნელება|რუკა|ფიქსირებული|რადიუსი|მობრუნება|გამჭვირვალობა|გაფრთხილება|გამეორება|ჩაწერა|გვერდი|შემდეგი გვერდი|წინა გვერდი|დამალვა|ზემოთ|ქვემოთ|შემცირება|გაზრდა|გამოყენება|საჩვენებლად გეჭიროთ|მრგვალი|საჭე|ღილაკი|მოქმედება|დააჭირეთ ღილაკს|წაშლა|გაუქმება|მინიჭებულია|უკვე დაკავებულია|შეცდომა|უკან გახედვა|გვერდზე გახედვა|ჩვეულებრივი|შებრუნებული|მაუსით გადატანა|მზადაა|დაბინდვა|მასშტაბი|აღდგენა|რბოლა|ხელით|ხარჯი|საჭიროა|ავზი|მარაგი|წრე|მხოლოდ პირდაპირ ეთერში|ინტერვალები|საერთო შედეგები|ელექტრონიკა|პიტსტოპი|ძრავის რუკა|ძრავით დამუხრუჭება|ფარები|მინასაწმენდები|მოსახვევის სიგნალი|პიტის შემზღუდველი|პიტის სტრატეგია|დასამატებელი საწვავი|ნაერთი|უცვლელად|ფრთა|შეკეთება|ძარა|საკიდარი|ძრავა|მოჭიდება|ჰაერი|ქარი|მანქანის პარამეტრები|ჩართ.|გამორთ.|მოძრაობის მიმართულება ზემოთ|ბადის გაუმჭვირვალობა|მოსახვევი|მარცხნივ|მარჯვნივ|საერთო დრო|ინტერვალი|კამერა|პროფილი|კალკულატორი|ვერტიკალურად|წყარო|ოფიციალური|გადახვევა|კლასების ფერები მხოლოდ მრავალკლასიან სესიებში მოქმედებს.|ხედვის მართვა დაბლოკილია ელექტრონიკისა და პიტის სტრატეგიის გვერდებზე.|შენიშვნა: ერთი და იგივე ღილაკები MFD-სა და გარშემო მოხედვისთვის|რბოლა (min) × 60 ÷ კვალიფიკაცია / საუკეთესო (s) = წრეები|წრეები: დამრგვალება ზემოთ (+1: ავტო / ხელით)|წრეები × ხარჯი (L/წრე) = საწვავი (L) · დამრგვალება ზემოთ|განახლება ხელმისაწვდომია|განახლებების შემოწმება|მოწმდება…|უახლესი ვერსია|განახლებების შემოწმება ვერ მოხერხდა|GitHub-ის გამოშვებები|OverTake-ის განახლებები|უქმი სვლა სტარტამდე|პარამეტრები|ენა|მაღალი კონტრასტი|მართვისას კალკულატორი მხოლოდ კვალიფიკაციის დროს ჩანს.|გეიმპადი|პროფილები|მიმდინარე განლაგების შენახვა|ახლად შენახვა|შეიყვანეთ მოკლე სახელი.|სახელი უკვე გამოიყენება.|წაშლა|გადაწერა|ამ მანქანაზე გამოყენება|MyHud-ის საწყისი განლაგების აღდგენა|ახალი მანქანებისთვის ნაგულისხმევად დაყენება|ახალი მანქანები|ტურბოს წნევა|FFB-ის ძალა|შენახულია|გამოყენებულია",
+  hy="hy|Հայերեն|Մենյու|Տարրեր|Ստեղներ|Դասավորություն|Վառելիք|Ժամանակներ|Դիրք|Շրջաններ|Վայրկյանաչափ|Համակարգչի ժամ|Փուլի ժամանակ|Ուղեգիծ|Սարքեր|Ոտնակներ|Արգելակների բալանս|Շրջել կցորդիչը|Անվադողեր|Արգելակներ|Ճնշում|Ջերմաստիճան|Նպատակ|Գազ|Արգելակ|Կցորդիչ|Լավագույն|Վերջին|Կանխատեսում|ՇՐՋ.|Վառել./շրջ.|ԲՈՔՍ|Մարզում|Որակավորում|Արագ շրջան|Ժամանակով|Դրիֆթ|Արագացում|Սեսիա|Տեղ|Վարորդ|Մեքենա|Հմ.|Շրջանի ժամանակ|Տարբերություն|Ամբողջ ուղեգիծը|Դասեր|Գույներ|Ավտո|Անհայտ|Փափուկ|Միջին|Կոշտ|Անձրևային|Անցումային|Չոր|Ռադար|Աղյուսակ|Մգացում|Քարտեզ|Անշարժ|Շառավիղ|Պտույտ|Թափանցիկություն|Զգուշացում|Կրկնություն|Գրանցել|Էջ|Հաջորդ էջը|Նախորդ էջը|Թաքցնել|Վերև|Ներքև|Նվազեցնել|Ավելացնել|Կիրառել|Սեղմած պահել ցուցադրելու համար|Կլոր|Ղեկ|Ստեղն|Գործողություն|Սեղմեք կոճակը|Ջնջել|Չեղարկել|Նշանակված է|Արդեն զբաղված է|Սխալ|Հետ նայել|Կողային տեսք|Սովորական|Հակառակ|Տեղափոխել մկնիկով|Պատրաստ է|Լղոզում|Մասշտաբ|Վերակայել|Մրցավազք|Ձեռքով|Ծախս|Պահանջվում է|Բաք|Պահուստ|Շրջան|Միայն ընթացիկ մրցման ժամանակ|Միջակայքեր|Ընդհանուր|Էլեկտրոնիկա|Կանգառ|Շարժիչի քարտեզ|Շարժիչով արգելակում|Լույսեր|Ապակեմաքրիչներ|Թարթիչ|Արագության սահմանափակիչ|Կանգառի ռազմավարություն|Ավելացնել վառելիք|Խառնուրդ|Առանց փոփոխության|Թև|Վերանորոգում|Թափք|Կախոց|Շարժիչ|Կպչունություն|Օդ|Քամի|Մեքենայի կարգավորումներ|Միաց.|Անջ.|Շարժման ուղղությունը վերև|Ցանցի անթափանցություն|Շրջադարձ|Ձախ|Աջ|Ընդհանուր ժամանակ|Միջակայք|Տեսախցիկ|Պրոֆիլ|Հաշվիչ|Ուղղահայաց|Աղբյուր|Պաշտոնական|Ոլորում|Դասերի գույները գործում են միայն բազմադաս սեսիաներում։|Տեսադաշտն արգելափակված է էլեկտրոնիկայի և փիթ ռազմավարության էջերում։|Ծանոթություն. նույն կոճակները MFD-ի և շուրջը նայելու համար|Մրցավազք (min) × 60 ÷ Որակավորում / Լավագույն (s) = Շրջաններ|Շրջաններ: Կլորացնել դեպի վեր (+1: Ավտո / Ձեռքով)|Շրջաններ × Ծախս (L/Շրջան) = Վառելիք (L) · Կլորացնել դեպի վեր|Թարմացումը հասանելի է|Ստուգել թարմացումները|Ստուգվում է…|Վերջին տարբերակ|Չհաջողվեց ստուգել թարմացումները|GitHub թողարկումներ|OverTake թարմացումներ|Պարապ ընթացք մեկնարկից առաջ|Կարգավորումներ|Լեզու|Բարձր հակադրություն|Վարելիս հաշվիչը երևում է միայն որակավորման փուլում։|Գեյմփադ|Պրոֆիլներ|Պահել ընթացիկ դասավորությունը|Պահել որպես նոր|Մուտքագրեք կարճ անուն։|Անունն արդեն օգտագործվում է։|Ջնջել|Վերագրել|Կիրառել այս մեքենայի համար|Վերականգնել MyHud-ի սկզբնական դասավորությունը|Սահմանել լռելյայն նոր մեքենաների համար|Նոր մեքենաներ|Տուրբոյի ճնշում|FFB-ի ուժ|Պահված է|Կիրառված է",
 }
 local list={}
 for _,id in ipairs({"az","bs","ca","cs","cnr","da","de","et","en","es","fr","ga","hr","is","it","la","lv","lb","lt","hu","mt","nl","no","pl","pt","ro","sq","sk","sl","fi","sv","tr","el","be","bg","kk","mk","ru","sr","uk","ka","hy"}) do
@@ -230,16 +290,22 @@ D.selected=rgbm(.075,.235,.255,1)
 function D.write(str,x,y,w,h,size,col,align)
   ui.dwriteDrawTextClipped(str,D.fit(str,size,w),vec2(x,y),vec2(x+w,y+h),align or ui.Alignment.Start,ui.Alignment.Center,false,col)
 end
+function D.nextShade()
+  D.rowIndex=(D.rowIndex or 0)+1
+  return D.rowIndex%2==0 and D.shadeB or D.shadeA
+end
 function D.btn(id,str,w,h,active)
   local k=D.menuScale
-  local height=max(h or 28,27)*k
+  local height=(D.inSettings and (D.bindShade and 25 or limit((h or 28)-5,23,26)) or max(h or 28,27))*k
   local hit=ui.invisibleButton('##'..id,vec2(w,height))
   local a,b=ui.itemRectMin(),ui.itemRectMax()
   local picked=active or str:find('^•')
   str=str:gsub('^•%s*','')
   local hover=ui.itemHovered()
-  ui.drawRectFilled(a,b,picked and D.tabFill or hover and D.hover or D.tile,5*k)
-  D.write(str,a.x+5*k,a.y,w-10*k,height,15*k,picked and not id:match("^bind%d_") and D.accent or D.white,ui.Alignment.Center)
+  ui.drawRectFilled(a,b,picked and D.tabFill or hover and D.hover or D.bindShade or D.tile,(D.inSettings and 2 or 5)*k)
+  local empty=D.bindShade and (str=='+' or str=='—')
+  local tint=empty and not hover and D.muted or picked and not id:match("^bind%d_") and D.accent or D.white
+  D.write(empty and (hover and '+' or '—') or str,a.x+5*k,a.y,w-10*k,height,(empty and 12 or D.inSettings and 14 or 15)*k,tint,ui.Alignment.Center)
   if hover and not id:match('^bind%d_') and ui.measureDWriteText(str,15*k).x>w-10*k then ui.setTooltip(str) end
   return hit
 end
@@ -257,22 +323,25 @@ end
 function D.toggle(id,str,active,w)
   local k=D.menuScale
   w=w or D.width
-  local h=30*k
+  local h=(D.inSettings and 26 or 30)*k
   local hit=ui.invisibleButton('##'..id,vec2(w,h))
   local a,b=ui.itemRectMin(),ui.itemRectMax()
   local hover=ui.itemHovered()
-  ui.drawRectFilled(a,b,hover and D.hover or active and D.selected or D.tile,5*k)
-  local x,y=b.x-24*k,a.y+h*.5
-  ui.drawRectFilled(vec2(x-15*k,y-8*k),vec2(x+15*k,y+8*k),active and D.accent or rgbm(.32,.39,.47,1),8*k)
-  ui.drawCircleFilled(vec2(x+(active and 7 or -7)*k,y),5.7*k,active and D.dark or D.white,20)
-  D.write(str,a.x+10*k,a.y,w-53*k,h,15*k,active and D.white or D.muted)
-  if hover then ui.setTooltip(str..'  ·  '..(active and T.on or T.off)) end
+  local shade=D.inSettings and id~='enabled' and D.nextShade()
+  if hover or shade then ui.drawRectFilled(a,b,hover and D.hover or shade,2*k)
+  elseif not D.inSettings then ui.drawRectFilled(a,b,active and D.selected or D.tile,5*k) end
+  local u=D.inSettings and .8*k or k
+  local x,y=b.x-24*u,a.y+h*.5
+  ui.drawRectFilled(vec2(x-15*u,y-8*u),vec2(x+15*u,y+8*u),active and D.accent or rgbm(.32,.39,.47,1),8*u)
+  ui.drawCircleFilled(vec2(x+(active and 7 or -7)*u,y),5.7*u,active and D.dark or D.white,20)
+  if str~="" then D.write(str,a.x+10*k,a.y,w-53*u,h,(D.inSettings and 14 or 15)*k,active and D.white or D.muted) end
+  if hover then ui.setTooltip((str~='' and str..'  ·  ' or '')..(active and T.on or T.off)) end
   return hit
 end
 function D.panel(id)
   if id=='fuelPlan' then return T.fuel..' / '..T.calculator end
   if id=='replayDashLayout' then return T.dash or 'Instruments' end
-  if id=='replayRelativeLayout' then return T.relative or 'Relative' end
+  if id=='replayRelativeLayout' then return cfg.accStyle and T.overall or T.relative or 'Relative' end
   if id=='replayPedalsLayout' then return T.pedals or 'Pedals' end
   if id=='replayMapLayout' then return T.map or 'Track map' end
   if id=='replaySessionLayout' then return T.session end
@@ -492,6 +561,7 @@ do
     for _,b in pairs(profile) do b.blocked=true b.active=false b.edge=false end
   end
   function input.status()
+    if not listening and noticeTTL<=0 then return end
     local k=D.menuScale
     local msg=not listening and noticeTTL>0 and notice or T.press..'   /   '..D.footer()
     local col=listening and rgbm(1,.83,.3,1) or D.white
@@ -505,13 +575,13 @@ do
   -- Same fixed widths and item spacing for the pinned row and scrolling cells.
   function input.cell(text,w,heading,first)
     local k=D.menuScale
-    local h=32*k
+    local h=25*k
     ui.dummy(vec2(w,h))
     local a,b=ui.itemRectMin(),ui.itemRectMax()
-    ui.drawRectFilled(a,b,heading and D.tabFill or D.tile,4*k)
+    ui.drawRectFilled(a,b,heading and D.selected or D.bindShade or D.tile,2*k)
     local inset=(first and 8 or 3)*k
-    D.write(text,a.x+inset,a.y,w-2*inset,h,(first and 15 or 17)*k,D.white,first and ui.Alignment.Start or ui.Alignment.Center)
-    if ui.itemHovered() and ui.measureDWriteText(text,17*k).x>w-2*inset then ui.setTooltip(text) end
+    D.write(text,a.x+inset,a.y,w-2*inset,h,(first and 14 or 15)*k,D.white,first and ui.Alignment.Start or ui.Alignment.Center)
+    if ui.itemHovered() and ui.measureDWriteText(text,15*k).x>w-2*inset then ui.setTooltip(text) end
   end
   function input.columns()
     local w=floor(D.width-24*D.menuScale)
@@ -519,12 +589,10 @@ do
     input.deviceWidth=floor((w-24*D.menuScale)*.215)
     input.actionWidth=floor(w-24*D.menuScale-3*input.deviceWidth)
     input.cell(T.action,input.actionWidth,true,true)
-    ui.pushDWriteFont(D.font..';Weight=Bold')
     for _,text in ipairs({T.key,T.wheel,T.gamepad}) do
       ui.sameLine()
       input.cell(text,input.deviceWidth,true,false)
     end
-    ui.popDWriteFont()
   end
   local function field(b,suffix,label,w)
     local armed=listening and listening.button==b and listening.suffix==suffix
@@ -543,6 +611,7 @@ do
     end
   end
   function input.row(title,b)
+    D.bindShade=D.nextShade()
     input.cell(title,input.actionWidth,false,true)
     ui.sameLine()
     field(b,'_key',b.keyText,input.deviceWidth)
@@ -551,6 +620,7 @@ do
     field(b,'_wheel',(offline and '! ' or '')..b.wheelText,input.deviceWidth)
     ui.sameLine()
     field(b,'_pad',b.padText,input.deviceWidth)
+    D.bindShade=nil
   end
 end
 local profiles={input.profile(1),input.profile(2)}
@@ -793,6 +863,15 @@ local function raceLine(line)
   -- next sequential AC crossing, using the exact client index and name.
   local car,name=line:match(' %- RP_Main %- Cutting warning %- car_id: (%d+) %- driver name: (.+)$')
   local index,count=line:match(' %- Cars_List %- _ac_update %- add AC lap %- car_id: (%d+) %- laps: (%d+)%s*$')
+  if not car and not index then
+    local slot,num=line:match(' %- Cars_List %- _ac_update %- add lap server count %- car_id: (%d+) %- laps: (%d+)%s*$')
+    local entry=slot and run.remote[tonumber(slot)]
+    if entry and entry.finished[tonumber(num)] then
+      entry.confirmed=entry.confirmed or {}
+      entry.confirmed[tonumber(num)]=true
+      P.revision=P.revision+1
+    end
+  end
   local id=tonumber(car or index)
   if id and id>0 then
     local r=run.remote[id]
@@ -949,9 +1028,9 @@ end)()}
 do
   -- At a grid change CSP can still expose the previous occupant's times.
   -- Only use this snapshot to reject stale data, never as a result.
-  function race.retire(i,r)
+  function race.retire(i,r,replaced)
     if not r then return end
-    race.retired[i]={last=r.last,best=r.best}
+    race.retired[i]={last=r.last,best=r.best,replaced=replaced~=false}
   end
   local function append(b,now)
     local lap={at=now}
@@ -1061,6 +1140,59 @@ do
     a.p,a.t=p,t
   end
 
+  -- Read-only telemetry for online race BEST decisions. No driver names.
+  local function value(x)
+    if x==nil then return '-' end
+    if x==false then return '0' end
+    if x==true then return '1' end
+    return tostring(x)
+  end
+  function race.diag(r,c,i,prev,n,info,sim,now,b,lap,run,board,useRP)
+    local d=b.diag
+    if not d then d={}; b.diag=d end
+    local rp=race.activeRP
+    if rp and i~=0 then rp=rp.remote[i] end
+    local rpState=not race.activeRP and 'inactive' or not rp and 'no-slot'
+      or i==0 and 'local' or rp.ambiguous and 'ambiguous' or not rp.name and 'no-name'
+      or rp.name~=r.name and 'name-mismatch' or not rp.finished[1] and 'no-first-RP'
+      or not b.counts[1] and 'no-first-AC' or n<rp.last and 'RP-ahead'
+      or not run and 'unmatched' or 'matched'
+    local raw=c.bestLapTimeMs
+    local reason=b.inferred and b.inferredSource or board and 'AC-table' or useRP and (b.rpLap and 'RP' or 'RP-no-clean')
+      or b.published and (b.server and 'AC-cache' or 'AC-cleared')
+      or info and not info.raceMode and 'row-not-race'
+      or not valid(raw) and 'no-car-best'
+      or (n==0 and b.sn==0 and not (info and info.laps>0)) and 'no-count'
+      or b.ignoreBest==raw and 'old-driver'
+      or b.accepted~=raw and 'car-rejected' or 'car'
+    local row=info and info.best
+    local laps=info and info.laps
+    local ms=lap and lap.ms
+    local legal=lap and lap.legal
+    local ev=lap and lap.event
+    local id=lap and (lap.n or lap.id)
+    local cut=rp and id and rp.cuts[id]
+    local done=rp and id and rp.finished[id]
+    local changed=d.n~=n or d.laps~=laps or d.sn~=b.sn or d.row~=row or d.raw~=raw
+      or d.best~=r.best or d.reason~=reason or d.state~=rpState or d.last~=prev
+      or d.ms~=ms or d.ev~=ev or d.legal~=legal or d.cut~=cut or d.done~=done
+      or d.bad~=r.lastBad or d.pending~=r.pending or d.mode~=(info and info.raceMode)
+    if not changed then return end
+    if d.at and now-d.at<300 and d.best==r.best and d.n==n then return end
+    d.at,d.n,d.laps,d.sn,d.row,d.raw,d.best=now,n,laps,b.sn,row,raw,r.best
+    d.reason,d.state,d.last,d.ms,d.ev,d.legal=reason,rpState,prev,ms,ev,legal
+    d.cut,d.done,d.bad,d.pending,d.mode=cut,done,r.lastBad,r.pending,info and info.raceMode
+    local _,num=D.entry(r.name or '')
+    if not num and ac.getDriverNumber then num=ac.getDriverNumber(i) end
+    ac.log('[MyHud BEST] t='..value(now)..' session='..value(sim.currentSessionIndex)
+      ..' slot='..i..' #'..value(num)..' lap='..n..' sessionLaps='..value(b.sn)
+      ..' rowLaps='..value(laps)..' total='..value(info and info.total)..' mode='..value(d.mode)
+      ..' row='..value(row)..' car='..value(raw)..' LAST='..value(prev)
+      ..' finish='..value(ms)..' id='..value(id)..' callback='..value(ev)..' legal='..value(legal)
+      ..' bad='..value(r.lastBad)..' pending='..value(r.pending)..' RP='..rpState
+      ..' confirmed='..value(rp and rp.confirmed and id and rp.confirmed[id])..' done='..value(done)..' cut='..value(cut)..' rpBest='..value(b.rpLap and b.rpLap.ms)
+      ..' reason='..reason..' HUD='..value(r.best))
+  end
   function race.update(r,c,i,prev,n,info,sim,now)
     local b=r.race
     local sn=completed(c.sessionLapCount)
@@ -1069,7 +1201,7 @@ do
       r.race=b
       local old=race.retired[i]
       race.retired[i]=nil
-      if old then b.ignoreBest=old.best end
+      if old then b.ignoreBest,b.replaced=old.best,old.replaced end
       if valid(prev) and ((old and old.last==prev) or
           (n==0 and sn==0 and not (info and info.laps>0))) then
         b.prev,b.n,b.sn=prev,n,sn
@@ -1137,6 +1269,14 @@ do
           or not b.counts[1] or n<run.last) then run=nil end
     end
     local board=info and info.hasOfficial and valid(info.best)
+    -- RP can report a crossing without a cut on an invalid opening lap.
+    -- Remember a remote opening PB only when AC actually confirms its time.
+    local first=i~=0 and b.counts[1]
+    if first and valid(first.ms) and first.ms~=b.confirmedFirst and
+        ((board and info.best==first.ms) or (not board and c.bestLapTimeMs==first.ms
+          and c.bestLapTimeMs~=b.ignoreBest)) then
+      b.confirmedFirst,b.dirty=first.ms,true
+    end
     local result=b.server
     if b.rpSource then result=nil end
     if b.rpRun~=run or (run and (b.dirty or b.rpRevision~=race.rp.revision)) then
@@ -1146,7 +1286,8 @@ do
           local id=finish.n and finish.n>0 and finish.n or finish.id
           if id and valid(finish.ms) and (run.cuts[id] or run.finished[id]) then
             b.rpKnown=true
-            if run.finished[id] and not run.cuts[id] then
+            if run.finished[id] and not run.cuts[id]
+                and (i==0 or id~=1 or finish.ms==b.confirmedFirst) then
               local pick=b.rpLap
               if not pick or finish.ms<pick.ms or
                   (finish.ms==pick.ms and finish.points and not pick.points) then
@@ -1203,7 +1344,42 @@ do
         ac.log(fmt('[MyHud] race lap=%d row=%s car=%s HUD=%s LAST=%s source=%s',n,tostring(b.reportRow),tostring(b.reportCar),tostring(result),tostring(prev),board and "AC" or useRP and "RP" or b.published and "AC-cache" or "car"))
       end
     end
-    if b.dirty then choose(b,r,i) end
+    -- Only fill gaps for opponents. Never revive a withdrawn official PB,
+    -- a cut-only RP verdict or a previous occupant's result.
+    local eligible=i~=0 and not result and not useRP and not b.published and not b.replaced
+    local remote=eligible and race.activeRP and race.activeRP.remote[i] or nil
+    -- A remote callback can mark the actual car PB false and a non-PB true.
+    -- An unnamed RP crossing confirms the lap number, not its validity.
+    -- Never construct a PB from LAST alone. Recheck when AC publishes a PB
+    -- after the callback, or when the RP log catches up.
+    local anon=remote and not remote.name and not remote.ambiguous and remote.confirmed
+        and remote.finished[1] and b.counts[1] and remote or nil
+    local carPB=eligible and (anon or (not remote and info and not info.raceMode))
+        and valid(c.bestLapTimeMs) and c.bestLapTimeMs~=b.ignoreBest and c.bestLapTimeMs or nil
+    if b.anon~=anon or b.carPB~=carPB or (carPB and
+        (b.dirty or b.anonRev~=race.rp.revision)) then
+      b.anon,b.carPB,b.anonRev=anon,carPB,race.rp.revision
+      b.inferred,b.inferredSource=nil,nil
+      if carPB then
+        for num,finish in pairs(b.counts) do
+          if num<=n and (not finish.id or finish.id==num) and not finish.assumed
+              and finish.ms==carPB then
+            if anon and anon.confirmed[num] and anon.finished[num] and not anon.cuts[num] then
+              b.inferred,b.inferredSource=carPB,'AC-car-RP-slot'
+            elseif not anon and finish.event and finish.legal==true then
+              b.inferred,b.inferredSource=carPB,'car-confirmed'
+            end
+          end
+        end
+      end
+      b.dirty=true
+    end
+    if b.dirty then
+      local oldBest=r.best
+      choose(b,r,i)
+      if b.inferred and not result then r.best=b.inferred end
+      if oldBest~=r.best then age=1 end
+    end
     lap=b.last
     if lap and valid(lap.ms) then
       r.last=lap.ms
@@ -1212,8 +1388,19 @@ do
       local lapNo=lap.n and lap.n>0 and lap.n or lap.id
       local rejected=run and run.cuts[lapNo] or (not run and not b.published and lap.legal==false)
       r.lastBad=rejected==true and (useRP or r.last~=r.best)
+      if anon and lap.event and not anon.cuts[lapNo] and lap.legal==false and not result then
+        -- The remote callback alone cannot establish that a slower lap was invalid.
+        r.lastBad=false
+      end
       r.pending=r.last~=r.best and not r.lastBad and not (run and run.finished[lapNo])
     elseif not r.last then r.last=0 end
+    if ac.log and not b.diagFailed then
+      local ok=pcall(race.diag,r,c,i,prev,n,info,sim,now,b,lap,run,board,useRP)
+      if not ok then
+        b.diagFailed=true
+        pcall(ac.log,'[MyHud BEST] diagnostic error slot='..i)
+      end
+    end
     return lap and lap.id or 0
   end
 end
@@ -1418,7 +1605,7 @@ local bestInSession
 local function clearResults()
   if not replay and next(results) then
     race.retired={}
-    for i,r in pairs(results) do race.retire(i,r) end
+    for i,r in pairs(results) do race.retire(i,r,false) end
   end
   bestInSession=nil
   finishes,age={},1
@@ -1658,7 +1845,12 @@ end
 local normal,bold='RCRegular.ttf','RCBold.ttf'
 local start,center,finish = ui.Alignment.Start,ui.Alignment.Center,ui.Alignment.End
 local ox,oy,s,W,H,unit = 0,0,1,0,0,1
+G.skin={pressure=color(255,255,190),red=color(225,0,0),select=color(211,0,0,.91),black=color(0,0,0),
+  fast=color(0,178,0),purple=color(188,0,180),grey=color(188,188,188),pale=color(227,227,227),
+  strip=color(136,136,136,.78),neutral=color(177,177,177,.8),dial=color(218,218,218,.32),
+  highlight=color(255,255,255,.32),cyan=color(4,255,222),orange=color(255,149,0),cold=color(59,0,219)}
 local function panel(id, h, widthOverride)
+  G.panelID=id
   -- The CSP compositor can frost even a plain black ImGui fill. This switch
   -- lasts one frame. Request it only for the first visible widget in that frame.
   if G.compositionPending then
@@ -1699,7 +1891,34 @@ function D.label(x,y,w,h,t,size,c,a)
   label(x,y,w,h,t,D.fit(t,size,w-2),c,a)
 end
 -- Single sharp-edged fill per widget, without filtering or sampling the scene.
+-- Rounded opposing corners on the diagonal timing and standings tabs.
+function G.blade(x,y,w,h,c)
+  local k=min(h*.34,w*.17)
+  ui.pathLineTo(v(x,y+h))
+  ui.pathLineTo(v(x+k*.68,y+k))
+  ui.pathBezierCurveTo(v(x+k*.92,y+k*.32),v(x+k*1.35,y),v(x+k*2,y),5)
+  ui.pathLineTo(v(x+w,y))
+  ui.pathLineTo(v(x+w-k*.68,y+h-k))
+  ui.pathBezierCurveTo(v(x+w-k*.92,y+h-k*.32),v(x+w-k*1.35,y+h),v(x+w-k*2,y+h),5)
+  ui.pathFillConvex(c)
+end
 function G.card(x,y,w,h,r)
+  if cfg.accStyle and G.panelID~='turn' and G.panelID~='replayInfoLayout' and G.panelID~='leds' then
+    local id=G.panelID
+    if id=='timing' then box(x,y,w,h,base,r) return end
+    if id=='session' or id=='replaySessionLayout' then
+      ui.pathLineTo(v(0,0))
+      ui.pathLineTo(v(w,0))
+      ui.pathLineTo(v(w-18,30))
+      ui.pathBezierCurveTo(v(w-23,39),v(w-31,41),v(w-44,41),6)
+      ui.pathLineTo(v(44,41))
+      ui.pathBezierCurveTo(v(31,41),v(23,39),v(18,30),6)
+      ui.pathFillConvex(base)
+    elseif id=='dash' or id=='replayDashLayout' or id=='tyres' or id=='map' or id=='replayMapLayout' then
+      box(x,y,w,h,base,x==0 and 14 or 0)
+    else box(x,y,w,h,base) end
+    return
+  end
   if base~=G.shades[0] then box(x,y,w,h,base,r or 6) end
 end
 function G.row(x,y,w,h,selected,focusStart)
@@ -1792,7 +2011,17 @@ local function logo(id)
   if not logos[model] then logos[model]=ac.getFolder(ac.FolderID.ContentCars)..'/'..model..'/ui/badge.png' end
   return logos[model]
 end
+function G.timingStyle()
+  if cfg.accStyle then return cfg.accTimingStyle end
+  return cfg.classicAccClock and 3 or cfg.sprintTiming and 2 or 1
+end
 function G.classChip(x,y,w,h,code,tint,textDy,brandLogo)
+  if G.panelID=='timing' and G.clockACC and code~='—' then
+    local dark=tint and .213*tint.r^2.2+.715*tint.g^2.2+.072*tint.b^2.2<.19
+    box(x,y,w,h,tint or G.skin.pale)
+    D.label(x+1,y,w-2,h,code,min(15,h-2),dark and white or G.skin.black,center)
+    return
+  end
   if code=='—' then
     box(x,y,w,h,G.chip,4)
     if brandLogo and ui.isImageReady(brandLogo) then
@@ -1805,12 +2034,22 @@ function G.classChip(x,y,w,h,code,tint,textDy,brandLogo)
   end
   local dark=tint and .213*tint.r^2.2+.715*tint.g^2.2+.072*tint.b^2.2<.19
   box(x,y,w,h,tint or G.chip,4)
-  D.label(x,y+(textDy or 0),w,h,code,min(16,h-1),dark and white or ink,center)
+  D.label(x,y+(textDy or 0),w,h,code,min(16,h-1,w/2),dark and white or ink,center)
 end
 -- Green is exclusive to the session clock.
 G.sessionGreen={42,175,100}
+G.flagBlack,G.flagWhite=color(0,0,0),color(255,255,255)
+function G.checkered(x,y,w,h,cols,rows)
+  box(x,y,w,h,G.flagBlack)
+  local dx,dy=w/cols,h/rows
+  for j=0,rows-1 do
+    for i=j%2,cols-1,2 do
+      box(x+i*dx,y+j*dy,dx,dy,G.flagWhite)
+    end
+  end
+end
 G.timingFlagColors={}
-for name,tint in pairs({Caution={225,181,38},FasterCar={48,119,220},SessionSuspended={205,52,58},Stop={25,25,25},ReturnToPits={220,125,40},OneLapLeft={220,220,220},Finished={180,180,180},MechanicalFailure={220,125,40},Unsportsmanlike={150,150,150},Slippery={225,181,38},Code60={145,80,190}}) do
+for name,tint in pairs({Caution={225,181,38},FasterCar={48,119,220},SessionSuspended={205,52,58},Stop={25,25,25},ReturnToPits={220,125,40},OneLapLeft={220,220,220},Finished={checkered=true},MechanicalFailure={220,125,40},Unsportsmanlike={150,150,150},Slippery={225,181,38},Code60={145,80,190}}) do
   local flag=ac.FlagType[name]
   if flag~=nil then G.timingFlagColors[flag]=tint end
 end
@@ -1818,16 +2057,20 @@ G.sprintStrip=color(100,100,102,.91)
 G.sprintHeader=color(0,0,0,.78)
 G.sprintKey=color(0,0,0,.92)
 G.sprintBlue=color(0,74,230)
+G.accOutline=color(0,0,0,.78)
 G.sprintShadow=color(0,0,0,.61)
 -- Use whole physical pixels so DWrite cannot round a stroke into its glyph.
 function G.sprintText(x,y,w,h,t,size,col,align)
   t=tostring(t)
   size=D.fit(t,size,w-2)
-  local d=max(1,floor(.85*s+.5))/s
+  local acc=G.panelID=='timing' and G.clockACC or G.panelID~='timing' and cfg.accStyle
+  local stroke=acc and G.accOutline or G.sprintShadow
+  local width=acc and (size>=30 and 1.2 or .95) or .85
+  local d=max(1,floor(width*s+.5))/s
   for dy=-1,1 do
     for dx=-1,1 do
       if dx~=0 or dy~=0 then
-        label(x+dx*d,y+dy*d,w,h,t,size,G.sprintShadow,align)
+        label(x+dx*d,y+dy*d,w,h,t,size,stroke,align)
       end
     end
   end
@@ -1836,7 +2079,9 @@ end
 local function timing(car,pos,count,sim)
   local tint=G.timingFlagColors[sim.raceFlagType]
   panel('timing',tint and 142 or nil)
-  local sprint=cfg.sprintTiming
+  local style=G.timingStyle()
+  G.clockACC=style==3
+  local sprint=style~=1
   local lapHeight=cfg.pcClock and 128 or 104
   local positionHeight=(cfg.times or sprint and G.classPos) and 128 or lapHeight
   local res=results[focusID]
@@ -1868,14 +2113,21 @@ local function timing(car,pos,count,sim)
     local multi=G.classPos~=nil
     local top=multi and 5 or 6+extra/6
     local height=(multi and 24 or 32)+extra/6
-    if sprint then
+    local rawName=ac.getDriverName(focusID) or ''
+    local name,num=D.entry(rawName)
+    if not G.clockACC then name=rawName end
+    local carNumber=num or ac.getDriverNumber(focusID) or '-'
+    if G.clockACC then
+      box(6,5,72,36,white)
+      D.label(6,5,72,36,carNumber,26,G.skin.black,center)
+      box(6,41,72,21,G.sprintHeader)
+    elseif sprint then
       box(6,5,72,36,G.sprintBlue,2)
-      D.label(6,5,72,36,ac.getDriverNumber(focusID),26,white,center)
+      D.label(6,5,72,36,carNumber,26,white,center)
     else
       G.position(10,top,55,height,false)
-      D.label(10,top,55,height,ac.getDriverNumber(focusID),(multi and 21 or 25)+extra/12,white,center)
+      D.label(10,top,55,height,carNumber,(multi and 21 or 25)+extra/12,white,center)
     end
-    local name=ac.getDriverName(focusID) or ''
     local clean=name:gsub('[^a-zA-Z0-9]',''):upper()
     local tag=(clean:sub(1,1)..clean:sub(2):gsub('[AEIOU]',''))
     tag=(#tag>=3 and tag or clean):sub(1,3)
@@ -1949,8 +2201,13 @@ local function timing(car,pos,count,sim)
         ui.pathLineTo(v(277,38))
         ui.pathBezierCurveTo(v(274,44.6),v(269,49),v(259,49),10)
       end
+      -- The stopwatch keeps its own contrast when panel dimming is zero.
       ui.pathFillConvex(G.sprintHeader)
-      D.label(102,3,186,47,current,39,shade,center)
+      if G.clockACC then
+        ui.pushDWriteFont(normal)
+        G.sprintText(102,3,186,47,current,39,shade,center)
+        ui.popDWriteFont()
+      else D.label(102,3,186,47,current,39,shade,center) end
     else label(84,-1,205,51,current,36,shade,center) end
   end
   local diff=car.performanceMeter
@@ -1972,8 +2229,9 @@ local function timing(car,pos,count,sim)
       ui.pathLineTo(v(365,35))
       ui.pathBezierCurveTo(v(361,43),v(355,49),v(344,49),8)
       ui.pathLineTo(v(290,49))
-      ui.pathFillConvex(c)
-      D.label(305,4,59,43,delta,22,white,center)
+      local neutral=G.clockACC and c==G.neutral
+      ui.pathFillConvex(neutral and G.skin.neutral or c)
+      D.label(305,4,59,43,delta,22,neutral and G.skin.black or white,center)
     else
       box(301,7,74,36,c,5)
       label(302,6,72,38,delta,abs(diff)>99 and 16 or 21,white,center)
@@ -1985,7 +2243,15 @@ local function timing(car,pos,count,sim)
     elseif sampled or not valid(pred) and hasRef then pred=best+diff*1000 end
     local record=valid(best) and best==bestInSession
     local function row(y,name,t,col)
-      if sprint then
+      if G.clockACC then
+        G.blade(87,y,173,23,G.skin.strip)
+        G.blade(87,y,52,23,G.skin.black)
+        ui.pushDWriteFont(D.special(M) and D.font or normal)
+        D.label(92,y,41,23,name,13,white,center)
+        G.sprintText(136,y,110,23,lapTime(t),19,col,center)
+        ui.popDWriteFont()
+        return
+      elseif sprint then
         -- Separate black key and neutral grey time, with a shared slanted seam.
         ui.pathLineTo(v(86,y))
         ui.pathLineTo(v(140,y))
@@ -2009,7 +2275,9 @@ local function timing(car,pos,count,sim)
     row(77,M.last,last,res and res.lastBad and hotRed or white)
     row(102,M.pred,hasRef and pred or 0,white)
   end
-  if tint then
+  if tint and tint.checkered then
+    G.checkered(0,132,382,10,76,2)
+  elseif tint then
     box(0,132,382,10,color(tint[1],tint[2],tint[3],1),3)
   end
 end
@@ -2040,9 +2308,13 @@ local function sessionClock(sim,car,rep)
     tint=G.sessionGreen
   end
   G.card(0,0,right,42,6)
-  if tint then
+  if tint and tint.checkered then
+    G.checkered(116,9,8,24,2,6)
+    G.checkered(233,9,8,24,2,6)
+  elseif tint then
     local c=color(tint[1],tint[2],tint[3],1)
-    box(117,9,6,24,c,1) box(234,9,6,24,c,1)
+    if cfg.accStyle then box(116,5,8,31,c) box(233,5,8,31,c)
+    else box(117,9,6,24,c,1) box(234,9,6,24,c,1) end
   end
   label(18,1,98,40,left,#left>6 and 21 or 27,white,center)
   if showClock then
@@ -2119,12 +2391,12 @@ local function tyres(car)
     local ok=car.physicsAvailable and w.tyrePressure>0
     local opt=w.tyreOptimumTemperature>0 and w.tyreOptimumTemperature or 85
     local function tread(dx,t)
-      box(x+dx,y,14,54,ok and tyreColor(t>0 and t or w.tyreCoreTemperature,opt) or rail,dx==15 and 0 or 4)
+      box(x+dx,y,14,54,ok and tyreColor(t>0 and t or w.tyreCoreTemperature,opt) or rail,dx==15 and 0 or cfg.accStyle and 6 or 4)
     end
     tread(0,left and w.tyreOutsideTemperature or w.tyreInsideTemperature)
     tread(15,w.tyreMiddleTemperature)
     tread(30,left and w.tyreInsideTemperature or w.tyreOutsideTemperature)
-    if ok and s>=.75 then
+    if not cfg.accStyle and ok and s>=.75 then
       for j=0,3 do
         local ty=y+4+j*12
         line(x+5,ty,x+12,ty+6,G.groove,1.4)
@@ -2132,7 +2404,7 @@ local function tyres(car)
       end
     end
     local b=w.brakeTemperature
-    box(left and 61 or 76,y+10,11,34,(not ok or b<=0) and rail or b<250 and blue or b<700 and green or b<850 and yellow or hotRed,1)
+    box(left and 61 or 76,y+10,11,34,(not ok or b<=0) and rail or b<250 and (cfg.accStyle and G.skin.cold or blue) or b<700 and green or b<850 and yellow or hotRed,1)
     if cfg.pressure then
       label(x-13,front and 2 or 169+extraH,70,23,ok and fmt('%.1f psi',w.tyrePressure) or '--',16,white,center)
       local ideal=target and target[front and 'front' or 'rear']
@@ -2183,26 +2455,59 @@ for i=0,154 do
   local a=math.pi*(.855+1.145*i/154)
   ticks[i]={math.cos(a),math.sin(a)}
 end
-local function dashboard(car,rev,minimal)
+local function dashboard(car,rev,minimal,driver,me)
   local rec=results[focusID]
   local saved=rec and rec.recorded and rec or nil
-  panel(minimal and 'replayDashLayout' or 'dash')
+  local broadcast=minimal and cfg.accStyle
+  local stripY=broadcast and not cfg.replayDashPedals and 177 or 234
+  panel(minimal and 'replayDashLayout' or 'dash',broadcast and stripY+51 or nil)
+  if broadcast then
+    -- Share the order, number and branding already resolved for Overall.
+    if driver and driver.id==focusID then
+      local a=G.skin
+      -- One continuous diagonal at each join, with a pixel of bleed.
+      G.blade(98,stripY,270,51,base)
+      ui.pathLineTo(v(3,stripY+51))
+      ui.pathLineTo(v(16,stripY+17))
+      ui.pathBezierCurveTo(v(20,stripY+6),v(30,stripY),v(44,stripY),8)
+      ui.pathLineTo(v(82+1/s,stripY))
+      ui.pathLineTo(v(62+1/s,stripY+51))
+      ui.pathFillConvex(a.red)
+      D.label(12,stripY,56,51,me,28,white,center)
+      ui.pathLineTo(v(62,stripY+51))
+      ui.pathLineTo(v(82,stripY))
+      ui.pathLineTo(v(144,stripY))
+      ui.pathLineTo(v(124,stripY+51))
+      ui.pathFillConvex(a.grey)
+      if driver.logo and ui.isImageReady(driver.logo) then
+        ui.drawImage(driver.logo,v(84,stripY+7),v(122,stripY+45))
+      else
+        local code=G.mapStyle.badge(focusID)
+        D.label(76,stripY,54,51,code and code~='—' and code or '—',15,ink,center)
+      end
+      D.label(140,stripY,148,51,driver.displayName or driver.name or '-',18,white)
+      G.blade(290,stripY,78,51,white)
+      D.label(300,stripY,58,51,driver.number,23,ink,center)
+    end
+  end
   local gear=car.gear<0 and 'R' or car.gear==0 and 'N' or car.gear
   local physics=car.physicsAvailable
   local change=rev>=shiftPoint
-  G.card(107,1,261,224,7)
+  G.card(107,1,261,broadcast and stripY-10 or 224,7)
   for i=0,154 do
     local d=ticks[i]
-    local c=i>129 and mutedRed or rail
+    local c=i>129 and mutedRed or cfg.accStyle and G.skin.dial or rail
     if i/154<=rev and rev>0 then c=i>129 and hotRed or i>94 and G.light or white end
-    local inner=i%10==0 and 97 or 100
-    line(225+d[1]*inner,112+d[2]*inner,225+d[1]*107,112+d[2]*107,c,1.67)
+    local inner=cfg.accStyle and 101 or i%10==0 and 97 or 100
+    line(225+d[1]*inner,112+d[2]*inner,225+d[1]*107,112+d[2]*107,c,cfg.accStyle and 1 or 1.67)
   end
   label(273,12,71,24,floor(car.rpm+.5),19,change and hotRed or white,finish)
   label(292,33,52,15,'RPM',11,dim,finish)
   label(142,38,99,130,gear,119,change and hotRed or white,center)
+  if cfg.accStyle then ui.pushDWriteFont(D.special(M) and D.font or normal) end
   D.label(242,69,66,30,car.isInPitlane and M.pitLane or 'km/h',20,car.isInPitlane and yellow or dim)
   label(232,90,88,60,floor(abs(car.speedKmh)+.5),46,white,finish)
+  if cfg.accStyle then ui.popDWriteFont() end
   line(171,163,364,163,rail,2)
   for i=0,4 do line(217+30*i,159,217+30*i,167,rail,2) end
   ui.drawCircleFilled(v(277+limit((saved and saved.steer or car.steer)/450,-1,1)*60,163),3*s,white,10)
@@ -2210,7 +2515,7 @@ local function dashboard(car,rev,minimal)
     local fpl=car.fuelPerLap
     local known=physics and fpl>.001
     local low=known and car.fuel<2*fpl
-    G.card(0,108,104,117,6)
+    if base~=G.shades[0] then box(0,108,104,117,base,6) end
     line(9,146,95,146,G.divider)
     line(9,182,95,182,G.divider)
     local function item(y,k,val,c)
@@ -2280,6 +2585,7 @@ end
 function G.drawReplayPedals(car)
   panel('replayPedalsLayout')
   G.card(0,0,126,180,7)
+  if cfg.accStyle then box(0,0,126,24,G.skin.select) end
   label(4,3,118,20,M.pedals or 'PEDALS',14,white,center)
   local clutch=car.clutch
   local gas,brake=car.gas,car.brake
@@ -2453,7 +2759,12 @@ do
     local a=gridSteps[floor(limit(cfg.radarGridOpacity,0,100)*fade+.5)]
     if not a then return end
     outline(1,a.frame,1)
-    outline(.48,a.inner,1)
+    if cfg.accStyle then
+      for sign=-1,1,2 do
+        line(cx+sign*24,cy-38,cx+sign*24,cy+38,a.inner,1)
+        line(cx-24,cy+sign*38,cx+24,cy+sign*38,a.frame,1)
+      end
+    else outline(.48,a.inner,1) end
     for sign=-1,1,2 do
       for j=0,8 do
         local x=cx+sign*(7+8*j)
@@ -2931,6 +3242,7 @@ local function drawMap(sim,car,minimal)
   if not tr then return end
   panel(minimal and 'replayMapLayout' or 'map')
   G.card(0,0,278,246,7)
+  local road=cfg.accStyle and white or ice
   local zoom=not (minimal and cfg.replayMapFixed or (not minimal and cfg.fixedMap))
   local headingUp=(minimal and cfg.replayMapHeading) or (not minimal and cfg.headingUp)
   local fx,fz=G.mapHeading(tr,car)
@@ -3001,14 +3313,14 @@ local function drawMap(sim,car,minimal)
       rangeX,rangeZ=(144*abs(co)+128*abs(si))/k,(144*abs(si)+128*abs(co))/k
       stroke(G.under,10.5)
     end
-    stroke(ice,8)
+    stroke(road,cfg.accStyle and 6 or 8)
   else
     local step=max(1,floor(tr.n/640))
     if not ui.pathStroke then
       local px,pz=project(tr.p[0])
       for j=step,tr.n+step-1,step do
         local x,z=project(tr.p[min(j,tr.n)])
-        line(139+px,123+pz,139+x,123+z,ice,4)
+        line(139+px,123+pz,139+x,123+z,road,4)
         px,pz=x,z
       end
     else
@@ -3017,7 +3329,7 @@ local function drawMap(sim,car,minimal)
           local x,z=project(tr.p[min(i,tr.n)])
           ui.pathLineTo(v(139+x,123+z))
         end
-        ui.pathStroke(pass==1 and G.under or ice,false,(pass==1 and 6 or 3.2)*s)
+        ui.pathStroke(pass==1 and G.under or road,false,(pass==1 and 6 or 3.2)*s)
       end
     end
   end
@@ -3121,6 +3433,30 @@ end
 local function number(r,x,y,h,compact,selectedBoardRow,classFirst,dy,textDy)
   dy,textDy=dy or 0,textDy or 0
   local code,tint=G.mapStyle.badge(r.id)
+  if cfg.accStyle then
+    local a=G.skin
+    local mine=r.id==focusID
+    local left=x
+    if not classFirst then left=x-5 end
+    local top=y+dy
+    local sz=min(31,h-2)
+    box(left,top,36,h,code and code~='—' and tint or a.pale)
+    if code and code~='—' then
+      local dark=tint and .213*tint.r^2.2+.715*tint.g^2.2+.072*tint.b^2.2<.19
+      D.label(left+2,top,32,h,code,min(15,h-3),dark and white or a.black,center)
+    elseif r.logo and ui.isImageReady(r.logo) then
+      ui.drawImage(r.logo,v(left+18-sz/2,top+(h-sz)/2),v(left+18+sz/2,top+(h+sz)/2))
+    elseif code then
+      D.label(left,top,36,h,'NC',14,ink,center)
+    end
+    box(left+36,top,46,h,mine and white or a.black)
+    D.label(left+36,top,46,h,r.number,min(19,h-3),mine and a.black or white,center)
+    if r.pit then
+      box(left+83,top,12,h,white)
+      label(left+83,top,12,h,'P',12,a.black,center)
+    end
+    return
+  end
   local badge=x+48
   if classFirst then
     -- MFD order: class badge first, car number right after it.
@@ -3382,17 +3718,17 @@ local function refresh(sim,details,quick)
     end
     if grid[i].id==focusID then me=i end
   end
-  if details and n>0 and (mode==1 or replay and cfg.replayAutoV14) then
+  if details and n>0 and (mode==1 or replay and cfg.replayAutoV14) and not (replay and cfg.replayAutoV14 and cfg.accStyle) then
     local tr=initTrack(sim)
     local pace=valid(grid[me].best) and grid[me].best or fastest or max(1,sim.trackLengthM)*25
     local ahead,behind={},{}
+    local loop=not tr or tr.loop
     for i=1,n do
       local r=grid[i]
-      if i~=me and r.active then
+      if i~=me and r.active and r.p>=0 and r.p<=1 then
         local d=r.p-grid[me].p
-        if not tr or tr.loop then d=(d+.5)%1-.5 end
+        if loop then d=(d+.5)%1-.5 end
         r.distance=d
-        r.gap,r.estimated=relativeGap(r.id,d,sim,pace)
         local side=d>=0 and ahead or behind
         side[#side+1]=r
       end
@@ -3402,12 +3738,30 @@ local function refresh(sim,details,quick)
       return abs(a.distance)<abs(b.distance)
     end
     table.sort(ahead,byDistance) table.sort(behind,byDistance)
+    local full=replay and cfg.replayAutoV14
+    local frontCount,backCount=full and n or 4,full and n or 3
+    -- On circuits the farthest unused cars behind are the next cars
+    -- reached going forward. Keep the closest neighbours on each side.
+    if loop and not full then
+      while #ahead<frontCount and #behind>backCount do
+        local r=table.remove(behind)
+        r.distance=r.distance+1
+        ahead[#ahead+1]=r
+      end
+      while #behind<backCount and #ahead>frontCount do
+        local r=table.remove(ahead)
+        r.distance=r.distance-1
+        behind[#behind+1]=r
+      end
+    end
     near={}
-    local aheadSpan=replay and cfg.replayAutoV14 and n or 4
-    local behindSpan=replay and cfg.replayAutoV14 and n or 3
-    for i=min(aheadSpan,#ahead),1,-1 do near[#near+1]=ahead[i] end
+    local function include(r)
+      r.gap,r.estimated=relativeGap(r.id,r.distance,sim,pace)
+      near[#near+1]=r
+    end
+    for i=min(frontCount,#ahead),1,-1 do include(ahead[i]) end
     near[#near+1]=grid[me]
-    for i=1,min(behindSpan,#behind) do near[#near+1]=behind[i] end
+    for i=1,min(backCount,#behind) do include(behind[i]) end
   end
   if not quick then age,sessionID,haveNames=0,sim.currentSessionIndex,details end
 end
@@ -3488,6 +3842,12 @@ function G.interval(id,other,byClass)
   if v and v.ahead==other then return v.gap,v.laps end
 end
 G.boardHeader=color(177,185,196,.97)
+function G.gapCell(x,y,h,value,fs)
+  if cfg.accStyle then
+    G.blade(x+5,y+1,150,h,G.skin.red)
+    D.label(x+17,y,126,h,value,fs,white,center)
+  else label(x,y,160,h,value,fs,G.ahead,center) end
+end
 local function standings()
   local total=#grid
   if total<1 then return end
@@ -3504,13 +3864,14 @@ local function standings()
   -- Race: BEST LAP, TOTAL TIME, LAPS and INTERVAL.
   local cw=raceGap and 1500 or 1700
   panel('board',height,raceGap and cw or nil)
-  G.card(0,0,cw,height,7)
-  box(0,0,cw,26,G.boardHeader,6)
+  if not cfg.accStyle then G.card(0,0,cw,height,7)
+  elseif pages>1 then box(0,height-33,cw,33,base) end
+  box(0,0,cw,26,cfg.accStyle and white or G.boardHeader,cfg.accStyle and 0 or 6)
   line(2,26,cw-2,26,G.under,1)
   D.label(0,0,66,26,D.hudWord('posShort'),15,ink,center)
   D.label(75,0,285,26,D.hudWord('driver'),15,ink)
   D.label(368,0,300,26,D.hudWord('car'),15,ink)
-  D.label(776,0,44,26,D.hudWord('number'),15,ink,center)
+  D.label(cfg.accStyle and 808 or 776,0,44,26,D.hudWord('number'),15,ink,center)
   local sw=396/max(1,sectors)
   if raceGap then
     D.label(1028,0,200,26,M.totalTime,15,ink,center)
@@ -3530,27 +3891,52 @@ local function standings()
     local r=grid[i]
     local y,h=27+(n-1)*rh,rh-2
     local mine=r.id==focusID
-    if band and i%2==0 then box(2,y+1,cw-4,rh-1,band) end
-    if mine then G.focusBoardRow(y,rh,cw)
-    else G.row(0,y,cw,rh,false) end
-    if i==1 then
-      G.leaderBadge(13,y+3,41,h-4)
-      label(1,y+2,65,h,i,min(21,h-2),ink,center)
+    if cfg.accStyle then
+      -- Use the same pixel edges for the number and the driver strip.
+      -- Start the strip inside the opaque tab to avoid a seam at any scale.
+      local top=(floor(oy+(y+1)*s+.5)-oy)/s
+      local bottom=(floor(oy+(y+1+rh)*s+.5)-oy-max(1,floor(2*s+.5)))/s
+      local height=bottom-top
+      local k=height/32
+      box(34,top,cw-34,height,base)
+      if band and i%2==0 then box(34,top,cw-34,height,band) end
+      if mine then box(34,top,cw-34,height,G.skin.highlight) end
+      ui.pathLineTo(v(2,bottom))
+      ui.pathLineTo(v(2+8*k,top+11*k))
+      ui.pathBezierCurveTo(v(2+11*k,top+3*k),v(2+16*k,top),v(2+25*k,top),8)
+      ui.pathLineTo(v(66,top))
+      ui.pathLineTo(v(66-8*k,bottom-11*k))
+      ui.pathBezierCurveTo(v(66-11*k,bottom-3*k),v(66-16*k,bottom),v(66-25*k,bottom),8)
+      ui.pathFillConvex(mine and white or G.skin.red)
+      D.label(10,top,48,height,i,fs,mine and ink or white,center)
     else
-      G.position(13,y+3,41,h-4,mine)
-      label(1,y+2,65,h,i,fs,mine and ink or white,center)
+      if band and i%2==0 then box(2,y+1,cw-4,rh-1,band) end
+      if mine then G.focusBoardRow(y,rh,cw)
+      else G.row(0,y,cw,rh,false) end
+      if i==1 then
+        G.leaderBadge(13,y+3,41,h-4)
+        label(1,y+2,65,h,i,min(21,h-2),ink,center)
+      else
+        G.position(13,y+3,41,h-4,mine)
+        label(1,y+2,65,h,i,fs,mine and ink or white,center)
+      end
     end
     number(r,776,y,h,false,mine,nil,1,1)
     -- Keep both RP and the yellow pit marker clear of the timing columns.
-    local penaltyX=729
+    local penaltyX=cfg.accStyle and 725 or 729
     G.penaltyChip(r,penaltyX,y+1,h)
     local name=shortName(r)
     if mine then label(76,y+1,278,h,name,fs,ink) end
-    label(75,y,278,h,name,fs,mine and G.selfName or white)
+    label(75,y,278,h,name,fs,mine and not cfg.accStyle and G.selfName or white)
     ui.pushDWriteFont(normal)
-    label(368,y,(not replay and sim.isOnlineRace and penaltyX or 776)-376,h,r.car,fs,mine and white or dim)
+    label(368,y,(not replay and sim.isOnlineRace and penaltyX or cfg.accStyle and 771 or 776)-376,h,r.car,fs,mine and white or dim)
     if raceGap then
+      if cfg.accStyle and valid(r.best) then
+        G.blade(874,y+1,143,h,r.best==fastest and G.skin.fast or white)
+        D.label(886,y,119,h,(r.approx and '~' or '')..lapTime(r.best),fs,r.best==fastest and white or ink,center)
+      else
       label(868,y,150,h,valid(r.best) and ((r.approx and "~" or "")..lapTime(r.best)) or "—",fs,valid(r.best) and (r.best==fastest and G.violet or white) or dim,center)
+      end
       -- Total race time: updates when the car crosses the line (leaderboard value).
       local info=lb[r.id]
       local total=info and info.total
@@ -3560,9 +3946,9 @@ local function standings()
         local gap,behind=G.interval(r.id,grid[i-1].id,false)
         behind=behind or 0
         if behind>=1 and (not gap or gap*1000>=(fastest or 90000)*.9) then
-          label(1330,y,160,h,fmt(behind==1 and '+%d lap' or '+%d laps',behind),fs,G.ahead,center)
+          G.gapCell(1330,y,h,fmt(behind==1 and '+%d lap' or '+%d laps',behind),fs)
         elseif gap then
-          label(1330,y,160,h,fmt('+%.3f',gap),fs,G.ahead,center)
+          G.gapCell(1330,y,h,fmt('+%.3f',gap),fs)
         end
       end
     end
@@ -3570,7 +3956,10 @@ local function standings()
       local value=r.splits and r.splits[j]
       local x=898+(j-1)*sw
       local record=value and value==mins[j]
-      if value then
+      if cfg.accStyle and value then
+        G.blade(x,y+1,sw,h,record and G.skin.purple or j%2==0 and G.skin.grey or G.skin.pale)
+        D.label(x+sw*.09,y,sw*.82,h,lapTime(value)..(r.derived==j and '*' or ''),fs-2,record and white or ink,center)
+      elseif value then
         if record then box(x+3,y+1,sw-6,h-2,G.sector,4) end
         label(x+3,y,sw-6,h,lapTime(value)..(r.derived==j and '*' or ''),min(fs-1,(sw-12)/4.3),record and white or dim,center)
       else label(x,y,sw,h,'—',16,dim,center) end
@@ -3579,9 +3968,12 @@ local function standings()
     if not raceGap then
       if valid(r.best) then
         local best=r.best==fastest
-        label(1295,y,144,h,(r.approx and "~" or "")..lapTime(r.best),fs,best and G.violet or white,center)
+        if cfg.accStyle then
+          G.blade(1295,y+1,144,h,best and G.skin.fast or white)
+          D.label(1307,y,120,h,(r.approx and '~' or '')..lapTime(r.best),fs,best and white or ink,center)
+        else label(1295,y,144,h,(r.approx and "~" or "")..lapTime(r.best),fs,best and G.violet or white,center) end
         if not best then
-          label(1529,y,160,h,fmt('+%.3f',(r.best-fastest)/1000),fs,G.ahead,center)
+          G.gapCell(1529,y,h,fmt('+%.3f',(r.best-fastest)/1000),fs)
         end
       else label(1295,y,144,h,'—',fs,dim,center) end
       label(1440,y,86,h,r.laps==0 and valid(r.best) and '1+' or tostring(r.laps)..(M==L.en and 'L' or ''),fs,white,center)
@@ -3597,12 +3989,30 @@ end
 -- Page icons mirror only the pages configured for this session.
 function G.heading(y,h,title,width)
   width=width or 410
+  if cfg.accStyle then
+    if mode>2 and not replay then
+      ui.pushDWriteFont(D.special(M) and D.font or normal)
+      G.sprintText(8,y,width-16,h,title,16,white,center)
+      ui.popDWriteFont()
+    else
+      local tw=ui.measureDWriteText and ui.measureDWriteText(title,14).x or 95
+      local w=limit(tw+38,98,width-12)
+      ui.pathLineTo(v(0,y+h))
+      ui.pathLineTo(v(0,y+3))
+      ui.pathLineTo(v(w-20,y+3))
+      ui.pathLineTo(v(w,y+h))
+      ui.pathFillConvex(G.sprintHeader)
+      D.label(6,y+3,w-25,h-3,title,14,white,center)
+    end
+    return
+  end
   D.label(13,y,width-173,h,title,18,white)
   local x,cy=width-23,y+h/2
   for i=4,1,-1 do
     if (i==1 and cfg.rel) or (i==2 and cfg.overall) or
         (not replay and (i==3 and cfg.electronics or i==4 and cfg.pit)) then
-      local c=mode==i and white or G.silver
+      local chosen=mode
+      local c=chosen==i and white or G.silver
       if i==1 then
         for j=-1,1 do
           box(x-7,cy+5*j-1,2,2,c,1)
@@ -3622,7 +4032,7 @@ function G.heading(y,h,title,width)
         line(x+7,cy-3,x+7,cy+4,c,1.4)
         line(x+7,cy+4,x+2,cy+4,c,1.4)
       end
-      if mode==i then box(x-10,y+h-2,20,2,G.active,1) end
+      if chosen==i then box(x-10,y+h-2,20,2,G.active,1) end
       x=x-41
     end
   end
@@ -3646,7 +4056,7 @@ function G.driverRank(y,rank,mine,whiteSelf)
 end
 
 -- Pit and electronics logic uses the original AC names, even after a language change.
-D.rowKeys={['Brake Bias']='bias',['Engine Map']='engineMap',['Engine Brake']='engineBrake',
+D.rowKeys={['Turbo Boost']='turboBoost',['FFB Gain']='ffbGain',['Brake Bias']='bias',['Engine Map']='engineMap',['Engine Brake']='engineBrake',
   Lights='lights',Wipers='wipers',['Pit Limiter']='limiter',['Pit Strategy']='strategy',
   ['Fuel to add']='refuel',Compound='compound'}
 function D.rowName(row)
@@ -3691,14 +4101,17 @@ function D.heading(key)
   end
   return M[key]
 end
+G.blueFlagName=color(74,164,255)
 local function miniGrid(sim,minimal)
-  local relative=minimal or mode==1
+  -- The broadcast list uses the whole ordered grid, not the live class slice.
+  local relative=minimal and not cfg.accStyle or not minimal and mode==1
   local raceOverall=not relative and not replay and sim.raceSessionType==ac.SessionType.Race
   local list=relative and near or grid
+  local blueID=relative and sim.raceFlagType==ac.FlagType.FasterCar and sim.raceFlagCause or -1
   local mePos=me
   local fast=fastest
   local classFiltered=false
-  if not relative then
+  if not relative and not minimal then
     -- Always restrict Overall to the player's class, even before class discovery.
     local playerID=replay and focusID or 0
     local cl=G.mapStyle.classKey(playerID)
@@ -3715,7 +4128,7 @@ local function miniGrid(sim,minimal)
   local first=relative and 1 or limit(mePos-3,1,max(1,#list-6))
   local count=min(minimal and 20 or (relative and 8 or 7),#list)
   local visibleRanks
-  if not relative then
+  if not relative and not minimal then
     visibleRanks={}
     local start=max(1,mePos-4)
     if start>1 then visibleRanks[#visibleRanks+1]=1 end
@@ -3724,7 +4137,8 @@ local function miniGrid(sim,minimal)
   end
   if minimal then
     local maxFirst=max(1,#list-count+1)
-    if G.replayScrollFocus~=focusID or G.replayScrollSession~=sim.currentSessionIndex then
+    if G.replayStyle~=cfg.accStyle or G.replayScrollFocus~=focusID or G.replayScrollSession~=sim.currentSessionIndex then
+      G.replayStyle=cfg.accStyle
       G.replayScrollFocus,G.replayScrollSession=focusID,sim.currentSessionIndex
       G.replayFirst=nil
     end
@@ -3735,7 +4149,7 @@ local function miniGrid(sim,minimal)
     G.replayFirst=first
   end
   -- Class codes use the badge slot even if no image has been loaded.
-  local compact=not G.mapStyle.multi
+  local compact=not cfg.accStyle and not G.mapStyle.multi
   if compact then
     for n=1,count do
       local r=list[visibleRanks and visibleRanks[n] or first+n-1]
@@ -3751,7 +4165,10 @@ local function miniGrid(sim,minimal)
   if minimal then width=42+107+nameWidth+116; compact=false end
   local header=raceOverall and 46 or 26
   if raceOverall then width=width+232 end
-  if not replay and sim.isOnlineRace then width=width+46 end
+  if not replay and sim.isOnlineRace then
+    width=width+46
+    if cfg.accStyle then classX=classX+46 end
+  end
   panel(minimal and 'replayRelativeLayout' or 'mfd',header+count*36,width)
   if minimal and #list>count and not editing then
     local gui=ac.getUI()
@@ -3772,7 +4189,9 @@ local function miniGrid(sim,minimal)
     end
     G.replayFirst=first
   end
-  G.card(0,0,width,header+count*36,7)
+  if cfg.accStyle then
+    if raceOverall then box(0,26,width,header-26,base) end
+  else G.card(0,0,width,header+count*36,7) end
   G.heading(0,26,D.heading(relative and 'relative' or 'overall'),width)
   if raceOverall then
     label(width-343,26,112,20,(M.best..' / '..M.lap),13,dim,finish)
@@ -3784,10 +4203,17 @@ local function miniGrid(sim,minimal)
     local r=list[visibleRanks and visibleRanks[n] or first+n-1]
     local y=header+(n-1)*36
     local mine=r.id==focusID
-    if band and n%2==0 then box(2,y+1,width-4,35,band,2) end
-    G.row(0,y,width,36,mine)
-    local shownRank=relative and r.rank or visibleRanks[n]
-    G.driverRank(y,shownRank,mine,not minimal and not replay and r.id==0)
+    local shownRank=relative and r.rank or minimal and first+n-1 or visibleRanks[n]
+    if cfg.accStyle then
+      box(36,y,width-36,34,base)
+      if mine then box(36,y,width-36,34,G.skin.highlight) end
+      box(0,y,36,34,mine and white or G.skin.red)
+      D.label(0,y,36,34,shownRank,20,mine and ink or white,center)
+    else
+      if band and n%2==0 then box(2,y+1,width-4,35,band,2) end
+      G.row(0,y,width,36,mine)
+      G.driverRank(y,shownRank,mine,not minimal and not replay and r.id==0)
+    end
     local hovered=false
     if replay and not editing then
       local gui=ac.getUI()
@@ -3801,16 +4227,18 @@ local function miniGrid(sim,minimal)
           age=1
         end
       end
-      if mine then box(nameX-5,y+7,2,21,yellow,1) end
+      if mine and not cfg.accStyle then box(nameX-5,y+7,2,21,yellow,1) end
     end
     local name=shortName(r)
     if not r.textWidth then
       r.textWidth=ui.measureDWriteText and ui.measureDWriteText(name,19).x or 0
     end
     local fs=r.textWidth>nameWidth and max(14,19*nameWidth/r.textWidth) or 19
-    label(nameX,y,nameWidth,34,name,fs,(hovered or replay and mine) and yellow or white)
+    local nameColor=(hovered or replay and mine and not cfg.accStyle) and yellow or white
+    local lowerAhead=relative and sim.raceSessionType==ac.SessionType.Race and r.rank>me and r.distance and r.distance>=0
+    label(nameX,y,nameWidth,34,name,fs,(r.id==blueID or lowerAhead) and G.blueFlagName or nameColor)
     number(r,classX,y,34,compact,nil,true)
-    if not replay and sim.isOnlineRace then G.penaltyChip(r,width-(raceOverall and 343 or 111)-46,y,34) end
+    if not replay and sim.isOnlineRace then G.penaltyChip(r,cfg.accStyle and classX-46 or width-(raceOverall and 343 or 111)-46,y,34) end
     local value,col='—',white
     local res=results[r.id]
     local flash=G.relativeLaps and G.relativeLaps[r.id]
@@ -3853,14 +4281,18 @@ local function miniGrid(sim,minimal)
         r.best==fast and green or white,finish)
       if gap then label(width-111,y+19,101,15,value,14,col,finish) end
     else
-      label(width-111,y,101,34,value,19,col,finish)
+      if cfg.accStyle then
+        if col==G.ahead then col=G.skin.orange
+        elseif col==G.behind or value=='—' then col=G.skin.cyan end
+      end
+      D.label(width-111,y,101,34,value,19,col,finish)
     end
   end
   if minimal and #list>count then
     local trackH=count*36-4
     local thumbH=max(12,trackH*count/#list)
     box(width-5,28,3,trackH,G.divider,1)
-    box(width-5,28+(trackH-thumbH)*(first-1)/(#list-count),3,thumbH,blue,1)
+    box(width-5,28+(trackH-thumbH)*(first-1)/(#list-count),3,thumbH,cfg.accStyle and white or blue,1)
   end
 end
 
@@ -3904,6 +4336,24 @@ local function electronics(c)
     add('Engine Brake',c.currentEngineBrakeSetting+1,function(d)
       ac.setEngineBrakeSetting(G.cycleValue(c.currentEngineBrakeSetting,0,c.engineBrakeSettingsCount-1,d))
     end)
+  end
+  if c.adjustableTurbo and ac.setTurboWastegate and c.turboWastegates then
+    local idx=0
+    if ac.isTurboWastegateAdjustable then
+      for i=0,min(8,c.turboCount or 1)-1 do
+        if ac.isTurboWastegateAdjustable(i) then idx=i break end
+      end
+    end
+    local percent=floor(c.turboWastegates[idx]*100+.5)
+    add('Turbo Boost',percent..'%',function(d)
+      return P.adjust('userTurbo',ac.setTurboWastegate,limit(percent+10*d,0,100)/100)
+    end,nil,true)
+  end
+  if ac.setFFBMultiplier and type(c.ffbMultiplier)=='number' then
+    local percent=floor(c.ffbMultiplier*100+.5)
+    add('FFB Gain',percent..'%',function(d)
+      return P.adjust('userFFB',ac.setFFBMultiplier,limit(percent+d,0,200)/100)
+    end,nil,true)
   end
   if c.headlightsAreHeadlights then switch('Lights',c.headlightsActive,ac.setHeadlights) end
   if c.wiperModes>1 then
@@ -3996,7 +4446,6 @@ end
 -- Replay pages have no dependency on the local car or a running physics step.
 local function replayPage(pageID)
   mode,cursor,heldID,age=pageID,1,nil,1
-  if pageID~=0 then showBoard(false) end
 end
 local function replayNavigation()
   if not cfg.enabled or not cfg.mfd or keys.close:pressed() then replayPage(0) return end
@@ -4229,7 +4678,7 @@ do
   function planner.overlay(sim)
     panel('fuelPlan')
     G.card(0,0,340,152,6)
-    box(0,0,4,152,blue,2)
+    if cfg.accStyle then box(0,0,340,29,G.skin.select) else box(0,0,4,152,blue,2) end
     D.label(10,0,320,30,T.fuel..' / '..T.calculator,19,white,center)
     for i,r in ipairs(planner.summary(sim)) do
       local y=30+(i-1)*30
@@ -4499,7 +4948,7 @@ function G.updateRelativeLaps(sim, dt, rep)
 end
 
 local replayRenderFrame
-D.releaseVersion = '1.1.0'
+D.releaseVersion = '1.2.0'
 function D.checkUpdate()
   if D.updateState=='checking' then return end
   D.availableVersion=nil
@@ -4515,7 +4964,7 @@ function D.checkUpdate()
       if type(response.body)~='string' then D.updateError=T.error..' · GitHub API / E03' return end
       local tag=response.body:match('"tag_name"%s*:%s*"([^"%s]+)"')
       if not tag then D.updateError=T.error..' · GitHub API / E04' return end
-      -- GitHub tags use v1.1.0. Also accept legacy v.1.0.2 and plain versions.
+      -- GitHub tags use v1.2.0. Also accept legacy v.1.0.2 and plain versions.
       local version=tag:gsub('^[vV]%.?', '')
       local a,b,c=version:match('^(%d+)%.(%d+)%.(%d+)$')
       if not a then D.updateError=T.error..' · GitHub API / E05 · '..tag return end
@@ -4530,7 +4979,7 @@ function D.checkUpdate()
   if not ok then D.updateState='error' D.updateError=tostring(requestError) end
 end
 function script.update(dt)
-  selectCarProfile()
+  P.select()
   local gui,sim=ac.getUI(),ac.getSim()
   local rep=replaying(sim)
   if rep and sim.frame~=nil and replayRenderFrame==sim.frame then return end
@@ -4547,6 +4996,7 @@ function script.update(dt)
   end
   if rep~=replay then race.inbox,race.retired={},{} end
   replay,lastFrame=rep,frame
+  if not P.restored and not rep and not sim.isInMainMenu and not sim.isPaused then P.restore() end
   G.penalties.poll(sim,gui.dt or dt,rep)
   lapsUpdate(sim,gui.dt or dt)
   G.updateRelativeLaps(sim,gui.dt or dt,rep)
@@ -4566,19 +5016,22 @@ function script.update(dt)
     return
   end
   if keys.hud:pressed() then cfg.enabled=not cfg.enabled end
-  if not cfg.enabled or not cfg.board then showBoard(false)
+  -- Only explicit toggles persist. Temporary hides and hold presses do not.
+  if not cfg.enabled or not cfg.board or (replay and cfg.replayAutoV14) then showBoard(false)
   elseif cfg.hold then showBoard(keys.board:down())
-  elseif keys.board:pressed() then showBoard(not open) end
+  else
+    if keys.board:pressed() then cfg.boardOpen=not cfg.boardOpen end
+    showBoard(cfg.boardOpen)
+  end
   if open and keys.page:pressed() then page,follow=page+1,false end
   if replay then
-    if cfg.replayAutoV14 then showBoard(false) end
     sharedLook(false)
     if not cfg.replayAutoV14 and not gui.appsHidden and not gui.uiHidden then replayNavigation() end
     return
   end
   local before=mode
   if not cfg.mfd or not cfg.enabled then mode=0 end
-  local visible=cfg.enabled and cfg.mfd and not open and not gui.appsHidden and not gui.uiHidden
+  local visible=cfg.enabled and cfg.mfd and not gui.appsHidden and not gui.uiHidden
   if visible and not sim.isPaused then
     local c=ac.getCar(0)
     if c then navigate(sim,c,dt) end
@@ -4599,7 +5052,8 @@ local function drawMFD(sim,c)
   if pit then
     local function cell(x,w,title,value)
       G.card(x,0,w,42,5)
-      D.label(x,0,w,17,title,13,dim,center)
+      if cfg.accStyle then box(x,0,w,17,G.skin.pale) end
+      D.label(x,0,w,17,title,13,cfg.accStyle and ink or dim,center)
       label(x,17,w,25,value,16,white,center)
     end
     cell(0,98,D.heading('grip'),fmt('%.0f%%',sim.roadGrip*100))
@@ -4612,14 +5066,18 @@ local function drawMFD(sim,c)
     local j=first+n-1
     local row=entries[j]
     local y=top+(n-1)*28
-    G.row(0,y,410,28,j==cursor)
-    if j==cursor then
+    if cfg.accStyle then
+      if j==cursor then box(6,y+1,398,26,G.skin.select)
+      elseif pit and (row.kind=='compound' or row.kind=='pressure') then box(6,y,398,28,G.lightBand) end
+    else G.row(0,y,410,28,j==cursor) end
+    if j==cursor and not cfg.accStyle then
       box(1,y+3,4,22,G.active,1)
       box(281,y+3,116,22,G.rank,4)
     end
-    D.label(13,y,193,27,D.rowName(row),16,white)
-    label(208,y,70,27,row.forward and '+  >' or '<  – / +  >',14,white,center)
-    D.label(283,y,113,27,D.value(row.kind=='compound' and D.compound(row.value) or row.value),17,white,center)
+    local accent=cfg.accStyle and pit and row.kind=='pressure' and j~=cursor and G.skin.pressure or white
+    D.label(13,y,193,27,D.rowName(row),16,accent,cfg.accStyle and finish or start)
+    label(cfg.accStyle and 213 or 208,y,70,27,row.forward and '+  >' or '<  – / +  >',14,accent,center)
+    D.label(cfg.accStyle and 291 or 283,y,cfg.accStyle and 105 or 113,27,D.value(row.kind=='compound' and D.compound(row.value) or row.value),17,accent,cfg.accStyle and start or center)
   end
   line(6,height-26,404,height-26,G.divider,1)
   if warning>0 then D.label(10,height-26,390,26,M.error..' / AC',15,yellow,center)
@@ -4630,12 +5088,12 @@ local function drawMFD(sim,c)
       info=fmt('%s  %.1f L',M.fuel,c.fuel)
       if c.fuelPerLap>0 then info=info..fmt('     /     %.2f L/%s',c.fuelPerLap,M.lap) end
     end
-    D.label(80,height-26,317,26,info,14,dim,finish)
+    D.label(80,height-26,317,26,info,14,cfg.accStyle and pit and G.skin.pressure or dim,finish)
   end
 end
 
 function script.fuelSetup()
-  selectCarProfile()
+  P.select()
   local sim=ac.getSim()
   if not planner.visible(sim) or not sim.isInMainMenu then return end
   ui.pushDWriteFont(D.special(T) and (D.font..';Weight=Bold') or bold)
@@ -4648,7 +5106,7 @@ function script.fuelSetup()
 end
 
 function script.drawHUD()
-  selectCarProfile()
+  P.select()
   local sim,gui=ac.getSim(),ac.getUI()
   local rep=replaying(sim)
   if not rep then G.replayFirst=nil end
@@ -4691,10 +5149,10 @@ function script.drawHUD()
     age=age+ui.deltaTime()
     G.compositionPending=cfg.noFrost and ui.forceSimplifiedComposition~=nil
     ui.pushDWriteFont(D.special(M) and (D.font..';Weight=Bold') or bold)
-    if cfg.replayDash then dashboard(car,rpmRatio(car),true) end
+    if cfg.replayDash then dashboard(car,rpmRatio(car),true,grid[me],me) end
     if cfg.replayPedals then G.drawReplayPedals(car) end
     if cfg.replayMap then drawMap(sim,car,true) end
-    if cfg.replayRelative and #grid>0 and #near>0 then miniGrid(sim,true) end
+    if cfg.replayRelative and #grid>0 and (cfg.accStyle or #near>0) then miniGrid(sim,true) end
     if cfg.replaySession then sessionClock(sim,car,true) end
     -- Replay-only lap counter, centered above the track view.
     local sess=sim.currentSessionIndex>=0 and ac.getSession(sim.currentSessionIndex) or nil
@@ -4706,7 +5164,7 @@ function script.drawHUD()
     end
     if cfg.replayLaps then
       G.card(0,0,240,42,6)
-      box(0,0,5,42,blue,2)
+      box(0,0,5,42,cfg.accStyle and G.skin.red or blue,2)
       label(8,0,224,42,lapText,25,white,center)
     end
     if cfg.replayTurns then
@@ -4717,7 +5175,7 @@ function script.drawHUD()
       if ok and type(turn)=="string" and turn:match("%S") then G.replayLastTurn=turn end
       oy=oy+(cfg.replayLaps and 46*s or 0)
       G.card(0,0,240,42,6)
-      box(0,0,5,42,blue,2)
+      box(0,0,5,42,cfg.accStyle and G.skin.red or blue,2)
       D.label(8,0,224,42,G.replayLastTurn or "T--",22,white,center)
     end
     if editing then overlay(gui) end
@@ -4742,11 +5200,10 @@ function script.drawHUD()
     local ok,turn=pcall(G.replayTurn,car)
     panel('turn')
     G.card(0,0,240,42,6)
-    box(0,0,5,42,blue,2)
+    box(0,0,5,42,cfg.accStyle and G.skin.red or blue,2)
     D.label(8,0,224,42,ok and turn or 'T--',22,white,center)
   end
-  if full then standings()
-  else
+  if not (editing and editTable) then
     if cfg.timing then timing(car,me,#grid,sim) end
     local rev=rpmRatio(car)
     if cfg.dash then dashboard(car,rev) end
@@ -4762,6 +5219,7 @@ function script.drawHUD()
       label(0,0,410,282,'MFD',28,white,center)
     end
   end
+  if full then standings() end
   if editing then
     if D.special(T) then ui.pushDWriteFont(D.font..';Weight=Bold') end
     overlay(gui)
@@ -4774,12 +5232,41 @@ local function check(id,text,w)
   if D.toggle(id,text,cfg[id],w) then cfg[id]=not cfg[id] end
 end
 local function slider(id,name,lo,hi,pattern,panelID)
+  local shade=D.nextShade()
+  local value,changed
+  if tab==3 then
+    local k,w=D.menuScale,D.width
+    local left=floor(min(w*.30,145*k))
+    local right=floor(66*k)
+    local track=w-left-right-16*k
+    if ui.getCursor then
+      local pos=ui.getCursor()
+      ui.drawRectFilled(pos,vec2(pos.x+w,pos.y+30*k),shade,3*k)
+    end
+    ui.dummy(vec2(left,30*k))
+    local a=ui.itemRectMin()
+    D.write(name,a.x+9*k,a.y,left-12*k,30*k,14*k,D.white)
+    ui.sameLine()
+    ui.setNextItemWidth(track)
+    ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(3*k,6*k))
+    value,changed=ui.slider('##slider_'..id,panelID and G.darkness(panelID) or cfg[id],lo,hi,'')
+    ui.popStyleVar(1)
+    ui.sameLine()
+    ui.dummy(vec2(right,30*k))
+    local b=ui.itemRectMin()
+    D.write(fmt(pattern or '%.1f%%',value),b.x,b.y,right-8*k,30*k,14*k,D.accent,finish)
+  else
+  if ui.getCursor then
+    local pos=ui.getCursor()
+    ui.drawRectFilled(pos,vec2(pos.x+D.width,pos.y+24*D.menuScale),shade,3*D.menuScale)
+  end
   local width=D.width*.52
   ui.setNextItemWidth(width)
-  local value,changed=ui.slider('##slider_'..id,panelID and G.darkness(panelID) or cfg[id],lo,hi,'')
+  value,changed=ui.slider('##slider_'..id,panelID and G.darkness(panelID) or cfg[id],lo,hi,'')
   D.caption(fmt(pattern or '%.1f%%',value))
   ui.sameLine()
   D.text(name,D.width-width-15*D.menuScale)
+  end
   if not changed then return end
   if panelID then
     value=limit(floor(value+.5),0,100)
@@ -4793,6 +5280,7 @@ local function resetPanel(p)
   if k~='radar' then cfg[k..'Dim']=-1 end
   cfg[k..'X'],cfg[k..'Y'],cfg[k..'Scale']=p[3],p[4],100
 end
+D.bindGroup=1
 local function profileSelector()
   for i,name in ipairs({T.round,'GT'}) do
     if i==2 then ui.sameLine() end
@@ -4805,6 +5293,20 @@ local function profileSelector()
       heldID,mode,cursor=nil,0,1
       showBoard(false)
     end
+  end
+  local k=D.menuScale
+  local width=floor((D.width-16*k)/3)
+  for i,name in ipairs({'HUD', 'MFD', T.camera}) do
+    if i>1 then ui.sameLine() end
+    if ui.invisibleButton('##group'..i,vec2(width,28*k)) and D.bindGroup~=i then
+      input.cancel()
+      D.bindGroup=i
+    end
+    local a,b=ui.itemRectMin(),ui.itemRectMax()
+    local on=D.bindGroup==i
+    if ui.itemHovered() then ui.drawRectFilled(a,b,D.hover,2*k) end
+    D.write(name,a.x+4*k,a.y,width-8*k,26*k,14*k,on and D.white or D.muted,ui.Alignment.Center)
+    ui.drawRectFilled(vec2(a.x,b.y-(on and 2 or 1)*k),b,on and D.accent or D.selected)
   end
   input.status()
 end
@@ -4823,76 +5325,82 @@ G.controls={
 function D.top()
   local k,w=D.menuScale,D.width
   local master=math.min(128*k,w*.30)
-  ui.dummy(vec2(w-master-57*k,36*k))
+  ui.dummy(vec2(w-master-57*k,26*k))
   local a=ui.itemRectMin()
-  ui.pushDWriteFont(D.font..';Weight=Bold')
-  D.write('MyHud',a.x,a.y,83*k,36*k,23*k,D.white)
-  ui.popDWriteFont()
-  D.write('v'..D.releaseVersion,a.x+86*k,a.y+4*k,54*k,30*k,13*k,D.muted)
+  -- Keep the ASCII title off CSP DirectWrite and avoid nested font switches in settings.
+  ui.drawTextClipped("MyHud  v"..D.releaseVersion,a,ui.itemRectMax(),D.white,vec2(0,0.5),true)
   ui.sameLine()
   if D.btn('topLargeMenu','A+',39*k,32,cfg.largeMenu) then cfg.largeMenu=not cfg.largeMenu end
   if ui.itemHovered() then ui.setTooltip(T.scale..' · '..T.menu) end
   ui.sameLine()
   check('enabled','HUD',master)
-  for i,name in ipairs({T.widgets,T.binds,T.layout,'MFD',T.fuel,T.map,T.replay,T.preferences}) do
-    local col=(i-1)%4
-    local bw=floor((w-24*k)/4)
-    if col>0 then ui.sameLine() end
-    local hit=ui.invisibleButton('##tab'..i,vec2(bw,36*k))
-    local p,q=ui.itemRectMin(),ui.itemRectMax()
-    local hover=ui.itemHovered()
-    if hit and tab~=i then input.cancel() tab=i end
-    local active=tab==i
-    ui.drawRectFilled(p,q,active and D.tabFill or hover and D.hover or D.tile,5*k)
-    if active then
-      ui.drawRectFilled(vec2(p.x+8*k,q.y-3*k),vec2(q.x-8*k,q.y-1*k),G.focusLine,k)
-    end
-    local icon=ui.Icons and ui.Icons[D.icons[i]]
-    local inset=7
-    if icon and ui.drawIcon and bw>97*k then
-      ui.drawIcon(icon,vec2(p.x+8*k,p.y+9*k),vec2(p.x+26*k,p.y+27*k),active and D.accent or D.muted)
-      inset=30
-    end
-    D.write(name,p.x+inset*k,p.y,bw-(inset+6)*k,36*k,15*k,active and D.white or D.muted,ui.Alignment.Center)
-    if hover then ui.setTooltip(name) end
+  local labels={T.timing,T.binds,T.layout,'MFD / '..T.board,T.fuel,T.map,T.replay,T.preferences,T.dash,T.tyres,T.radar,T.presets}
+  local order={1,9,10,11,6,4,5,7,3,12,2,8}
+  local function switch(i)
+    if tab~=i then input.cancel() P.confirm=nil P.message=nil tab=i end
   end
   ui.separator()
+  if w<490*k then
+    ui.setNextItemWidth(w)
+    if ui.beginCombo('##menuPage','',ui.ComboFlags and ui.ComboFlags.HeightLarge or 0) then
+      for _,i in ipairs(order) do
+        if ui.selectable('##tab'..i,tab==i,0,vec2(0,30*k)) then switch(i) end
+        D.caption(labels[i],9,5,ui.Alignment.Start)
+        if i==tab then ui.setItemDefaultFocus() end
+      end
+      ui.endCombo()
+    end
+    D.caption(T.menu..'   /   '..labels[tab],9,30,ui.Alignment.Start)
+    return
+  end
+  local rail=floor(math.min(175*k,w*.265))
+  if ui.beginChild('MyHudNavigation',vec2(rail,0),false) then
+    local bw=math.min(rail,ui.availableSpaceX())-2*k
+    for j,i in ipairs(order) do
+      if j==9 then ui.dummy(vec2(1,6*k)) ui.separator() end
+      if ui.invisibleButton('##tab'..i,vec2(bw,26*k)) then switch(i) end
+      local p,q=ui.itemRectMin(),ui.itemRectMax()
+      local active,hover=tab==i,ui.itemHovered()
+      ui.drawRectFilled(p,q,active and D.tabFill or hover and D.hover or (j%2==0 and D.shadeB or D.shadeA),2*k)
+      if active then ui.drawRectFilled(p,vec2(p.x+2*k,q.y),D.accent,2*k) end
+      D.write(labels[i],p.x+12*k,p.y,bw-18*k,26*k,14*k,active and D.white or D.muted)
+      if hover then ui.setTooltip(labels[i]) end
+    end
+  end
+  ui.endChild()
+  ui.sameLine()
+  D.width=math.min(w-rail-8*k,ui.availableSpaceX())-3*k
 end
-D.icons={'Apps','Gamepad','Sliders','List','Fuel','Map','Play','Settings'}
 function D.section(title)
+  D.rowIndex=0
   local k=D.menuScale
   if tab==2 then
     ui.dummy(vec2(D.width,32*k))
     local a,b=ui.itemRectMin(),ui.itemRectMax()
     ui.drawRectFilled(a,b,D.selected,4*k)
-    ui.pushDWriteFont(D.font..';Weight=Bold')
     D.write(title,a.x+8*k,a.y,D.width-16*k,32*k,17*k,D.white)
-    ui.popDWriteFont()
     return
   end
-  local num=title:match('^(%d%d)  ')
-  ui.dummy(vec2(D.width,32*k))
-  local p=ui.itemRectMin()
-  if num then
-    D.write(num,p.x,p.y,22*k,32*k,13*k,D.accent)
-    title=title:sub(5)
-  end
-  local x=p.x+(num and 29 or 0)*k
-  ui.pushDWriteFont(D.font..';Weight=Bold')
-  D.write(title,x,p.y,p.x+D.width-x,32*k,16*k,D.white)
-  ui.popDWriteFont()
-  local edge=x+ui.measureDWriteText(title,16*k).x+14*k
-  if edge<p.x+D.width then ui.drawLine(vec2(edge,p.y+16*k),vec2(p.x+D.width,p.y+16*k),D.tile,1) end
+  title=title:gsub('^%d%d  ','')
+  ui.dummy(vec2(D.width,29*k))
+  local a,b=ui.itemRectMin(),ui.itemRectMax()
+  ui.drawLine(vec2(a.x,b.y),b,D.hover,1)
+  D.write(title,a.x+10*k,a.y+2*k,D.width-20*k,26*k,15*k,D.accent)
 end
 function D.grid(list,chosen,prefix)
   local k=D.menuScale
-  local cols=D.width>495*k and 3 or 2
-  local step=(D.width+8*k)/cols
-  for i,p in ipairs(list) do
-    local col=(i-1)%cols
-    if col>0 then ui.sameLine() end
-    if D.btn(prefix..p[1],D.panel(p[1]),floor(step-8*k),30,i==chosen) then chosen=i end
+  ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(8*k,math.ceil(8*k)))
+  ui.setNextItemWidth(D.width)
+  if ui.beginCombo('##pick_'..prefix,'',ui.ComboFlags and ui.ComboFlags.HeightLarge or 0) then
+    for i,p in ipairs(list) do
+      if ui.selectable('##'..prefix..p[1],chosen==i,0,vec2(0,30*k)) then chosen=i end
+      D.caption(D.panel(p[1]),9,5,ui.Alignment.Start)
+      if i==chosen then ui.setItemDefaultFocus() end
+    end
+    ui.endCombo()
   end
+  ui.popStyleVar(1)
+  D.caption(D.panel(list[chosen][1]),9,39,ui.Alignment.Start)
   return chosen
 end
 function D.sources(prefix)
@@ -4903,7 +5411,7 @@ function D.sources(prefix)
   end
 end
 function D.languages()
-  local w=D.width*.44
+  local w=D.width
   ui.setNextItemWidth(w)
   if ui.beginCombo('##language','',ui.ComboFlags and ui.ComboFlags.HeightLarge or 0) then
     for _,lang in ipairs(L.list) do
@@ -4921,100 +5429,86 @@ function D.languages()
   end
   D.caption(T.name,7,28,ui.Alignment.Start)
   for i,str in ipairs({T.menu,T.menu..' + MFD + HUD'}) do
-    ui.sameLine()
-    if D.btn('scope'..i,(cfg.translateMFD==(i==2) and '•  ' or '')..str,(D.width-w-22*D.menuScale)*(i==1 and .39 or .61),24) then
+    if i==2 then ui.sameLine() end
+    if D.btn('scope'..i,(cfg.translateMFD==(i==2) and '•  ' or '')..str,(D.width-9*D.menuScale)*(i==1 and .39 or .61),24) then
       cfg.translateMFD=i==2
       useLanguage()
     end
   end
 end
-function D.pair(a,b,c,d,indent)
-  if cfg.largeMenu and D.width<470*D.menuScale then
-    check(a,b)
-    check(c,d)
-    return
-  end
-  if indent then ui.offsetCursorX(18*D.menuScale) end
-  local half=floor((D.width-8*D.menuScale)/2)
-  check(a,b,half-(indent and 18 or 0)*D.menuScale)
-  ui.sameLine()
-  check(c,d,half)
-end
 function D.mapSettings()
   D.section("01  "..T.track.." / "..T.map)
-  D.pair('map',T.map,'fixedMap',T.fullMap)
+  check('map',T.map)
+  check('fixedMap',T.fullMap)
   if not cfg.fixedMap then slider('radius',T.range,80,400,'%.0f m') end
   check('headingUp',T.heading)
-  if not cfg.headingUp then slider('rotation',T.rotate,0,360,'%.0f°') end
+  if not cfg.headingUp then
+    slider('rotation',T.rotate,0,360,'%.0f°')
+    if D.btn('flipMap',T.rotate..'  +180°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=(cfg.rotation+180)%360 end
+    ui.sameLine()
+    if D.btn('zeroMap',T.reset..'  0°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=0 end
+  end
   D.section("02  "..T.classes.." / "..T.colors)
   check('multiColors',T.classes..'  /  '..T.colors)
   D.text(T.multiclassNote,nil,rgbm(.7,.7,.7,1))
   G.mapStyle.settings(D,T,ac.getSim())
 end
 function D.widgets()
-  D.section("01  "..T.timing.." / "..T.session)
-  check('timing',T.timing)
-  if cfg.timing then
-    D.pair('position',T.position..' / '..T.laps,'timer',T.timer,true)
-    D.pair('times',T.best..' / '..T.last..' / '..T.pred,'delta',T.delta,true)
-    if cfg.position then ui.offsetCursorX(18*D.menuScale) check('pcClock',T.pc,D.width-18*D.menuScale) end
-  end
-  ui.separator()
-  D.pair('session',T.session,'clock',T.track..'  hh:mm')
-  check('turn',T.turn..' / '..T.number)
-  if cfg.turn then
-    D.text(T.turn..' / '..T.source..': '..({AUTO=T.auto,OFFICIAL=T.official,AI='AI'})[cfg.replayTurnSource])
-    D.sources('hudTurnSource')
-  end
-  D.section("02  "..T.dash)
-  D.pair('dash',T.dash,'leds','LED / RPM')
-  if cfg.dash then
-    D.pair('fuel',T.fuel..' / '..T.burn,'pedals',T.pedals..' (3)',true)
-    ui.offsetCursorX(18*D.menuScale) check('aids','TC / ABS / '..T.bias,D.width-18*D.menuScale)
-  end
-  if cfg.pedals then ui.offsetCursorX(18*D.menuScale) check('flipClutch',T.invert,D.width-18*D.menuScale) end
-  D.section("03  "..T.tyres.." / "..T.brakes)
-  check('tyres',D.panel('tyres'))
-  if cfg.tyres then
-    D.pair('pressure',T.pressure..' (psi)','temps',T.temp..' (°C)',true)
-    if cfg.pressure then ui.offsetCursorX(18*D.menuScale) check('psiDelta',T.target..'  (+/− psi)',D.width-18*D.menuScale) end
-  end
-  D.section("04  "..T.board.." / "..T.map)
-  check('board',T.board)
-  D.pair('map',T.map,'fixedMap',T.fullMap)
-  if cfg.map and not cfg.fixedMap then slider('radius',T.range,80,400,'%.0f m') end
-  if cfg.map then check('headingUp',T.heading) end
-  if cfg.map and not cfg.headingUp then
-    slider('rotation',T.rotate,0,360,'%.0f°')
-    if D.btn('flipMap',T.rotate..'  +180°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=(cfg.rotation+180)%360 end
-    ui.sameLine()
-    if D.btn('zeroMap',T.reset..'  0°',(D.width-12*D.menuScale)/2,23) then cfg.rotation=0 end
-  end
-  D.section("05  "..T.radar.." / MFD")
-  check('radar',T.radar)
-  if cfg.radar then
+  if tab==1 then
+    D.section(T.timing)
+    check('timing',T.timing)
+    check('position',T.position..' / '..T.laps)
+    check('timer',T.timer)
+    check('times',T.best..' / '..T.last..' / '..T.pred)
+    check('delta',T.delta)
+    if cfg.position then check('pcClock',T.pc) end
+    D.section(T.session)
+    check('session',T.session)
+    check('clock',T.track..'  hh:mm')
+    check('turn',T.turn..' / '..T.number)
+    if cfg.turn then
+      D.text(T.turn..' / '..T.source)
+      D.sources('hudTurnSource')
+    end
+  elseif tab==9 then
+    D.section(T.dash)
+    check('dash',T.dash)
+    check('leds','LED / RPM')
+    check('fuel',T.fuel..' / '..T.burn)
+    check('aids','TC / ABS / '..T.bias)
+    D.section(T.pedals)
+    check('pedals',T.pedals..' (3)')
+    if cfg.pedals then check('flipClutch',T.invert) end
+  elseif tab==10 then
+    D.section(D.panel('tyres'))
+    check('tyres',D.panel('tyres'))
+    check('pressure',T.pressure..' (psi)')
+    if cfg.pressure then check('psiDelta',T.target..'  (+/− psi)') end
+    check('temps',T.temp..' (°C)')
+  elseif tab==11 then
+    D.section(T.radar)
+    check('radar',T.radar)
     slider('radarGridOpacity',T.gridOpacity,0,100,'%.0f%%')
     slider('radarRed',T.alert,.3,2,'%.1f m')
   end
-  check('mfd','MFD')
-  check('record',T.replay..'   /   '..T.record..'   ·   '..T.timing..' + '..T.pedals)
 end
 function D.binds()
-  D.section("01  HUD / "..T.board)
+  if D.bindGroup==1 then
   input.row(T.board,keys.board)
-  if D.toggle('hold',T.hold,cfg.hold) then cfg.hold=not cfg.hold showBoard(false) end
-  ui.separator()
   input.row(T.board..' / '..T.page,keys.page)
   input.row('HUD',keys.hud)
+  if D.toggle('hold',T.hold,cfg.hold) then cfg.hold=not cfg.hold showBoard(false) end
   if not cfg.board then D.text(T.board..' — '..T.off,nil,yellow) end
   if not cfg.enabled then D.text('HUD — '..T.off,nil,yellow) end
-  D.section("02  MFD")
+  return end
+  if D.bindGroup==2 then
   for _,id in ipairs({'cycle','previous','close','up','down','less','more','apply'}) do
     input.row(D.action(id),keys[id])
   end
-  D.section("03  "..T.camera.." / "..T.binds)
+  return end
   for _,id in ipairs({'lookLeft','lookRight','lookBack'}) do input.row(D.action(id),keys[id]) end
-  D.section("04  "..T.camera.." / MFD")
+  if D.btn('sharedOptions',(D.sharedOpen and '−  ' or '+  ')..T.camera..' / MFD',D.width,30) then D.sharedOpen=not D.sharedOpen end
+  if not D.sharedOpen then return end
   D.text(T.rear)
   for i,name in ipairs({T.off,T.up,T.down}) do
     if i>1 then ui.sameLine() end
@@ -5036,7 +5530,8 @@ function D.binds()
   end
   ui.separator()
   local pl=cfg.language=='pl'
-  D.text(T.sharedCamera,nil,yellow)
+  if D.btn('cameraHelp',(D.helpOpen and '−  ' or '+  ')..T.sharedCamera,D.width,30) then D.helpOpen=not D.helpOpen end
+  if not D.helpOpen then return end
   D.text('1. Content Manager → '..T.clear..' ('..T.rear..' / '..T.sides..')',nil,dim)
   D.text('2. MyHud: '..T.rear..' / '..T.sides..' → '..T.off,nil,dim)
   D.text('3. MyHud → '..T.binds..' / '..T.camera..' → '..T.lookLeft..' / '..T.lookRight..' / '..T.rear,nil,dim)
@@ -5044,15 +5539,28 @@ function D.binds()
   D.text('CSP > Neck FX: '..T.clear..' ('..T.rear..' / '..T.sides..')',nil,dim)
 end
 function D.replay()
-  local pl=cfg.language=='pl'
+  local pages={T.widgets,T.map,T.timing,T.layout}
+  D.replayTab=D.replayTab or 1
+  ui.setNextItemWidth(D.width)
+  if ui.beginCombo('##replayPage','',0) then
+    for i,v in ipairs(pages) do
+      if ui.selectable('##replayPage'..i,D.replayTab==i,0,vec2(0,28*D.menuScale)) then D.replayTab=i end
+      D.caption(v,9,5,ui.Alignment.Start)
+    end
+    ui.endCombo()
+  end
+  D.caption(T.replay..'   /   '..pages[D.replayTab],9,30,ui.Alignment.Start)
+  if D.replayTab==1 then
+    check('record',T.record..'   ·   '..T.timing..' + '..T.pedals)
   D.section("01  "..T.auto)
   check('replayAutoV14',T.auto.." HUD / "..T.replay)
   D.text(replaying(ac.getSim()) and (T.replay..': '..T.on) or (T.replay..': '..T.off),nil,replaying(ac.getSim()) and G.light or dim)
   D.section("02  "..T.replay.." / "..T.widgets)
-  check('replayRelative',T.relative..' (≤20, '..T.scroll..')')
+  check('replayRelative',(cfg.accStyle and T.overall or T.relative)..' (≤20, '..T.scroll..')')
   check('replayDash',T.dash)
   check('replayPedals',T.pedals.." / "..T.vertical)
   check('replayDashPedals',T.pedals.." / "..T.dash)
+  elseif D.replayTab==2 then
   D.section("03  "..T.track.." / "..T.map)
   check('replayMap',T.track.." / "..T.map)
   if cfg.replayMap then
@@ -5061,6 +5569,7 @@ function D.replay()
     if not cfg.replayMapFixed then slider('replayMapRadius',T.range,80,400,'%.0f m') end
     if not cfg.replayMapHeading then slider('replayMapRotation',T.rotate,0,360) end
   end
+  elseif D.replayTab==3 then
   D.section("04  "..T.lap.." / "..T.turn)
   check('replaySession',T.session)
   if cfg.replaySession then check('replayClock',T.track..'  hh:mm') end
@@ -5071,6 +5580,7 @@ function D.replay()
   D.text(T.turn..' / '..T.source..': '..({AUTO=T.auto,OFFICIAL=T.official,AI='AI'})[cfg.replayTurnSource])
   D.sources('turnSource')
   D.text("AI: "..T.turn.." ~")
+  elseif D.replayTab==4 then
   D.section("05  "..T.replay.." / "..T.layout)
   if replaying(ac.getSim()) and cfg.replayAutoV14 then
     if D.btn('replayMove',editing and G.editReplay and T.done or T.move,D.width,30) then setEditing(not (editing and G.editReplay),true) end
@@ -5088,60 +5598,184 @@ function D.replay()
     for _,rp in ipairs(replayPanels) do resetPanel(rp) end
     cfg.replayZoom=100
   end
+  end
 end
 function D.mfd()
+  D.section(T.board)
+  check('board',T.board)
   D.section("01  ".."MFD / "..T.page)
   check('mfd','MFD')
-  D.pair('rel',T.relative,'overall',T.overall)
-  D.pair('electronics',T.electronics,'pit',T.pit)
+  check('rel',T.relative)
+  check('overall',T.overall)
+  check('electronics',T.electronics)
+  check('pit',T.pit)
   D.section("02  "..T.binds)
-  if D.btn('goBindings',T.binds..'  /  MFD  →',D.width,32) then input.cancel() tab=2 end
+  if D.btn('goBindings',T.binds..'  /  MFD  →',D.width,32) then input.cancel() D.bindGroup=2 tab=2 end
   D.text(T.cameraBlocked,nil,dim)
 end
-function D.layout()
-  D.section("01  HUD / "..T.layout)
-  if not (replaying(ac.getSim()) and cfg.replayAutoV14) then
-    if D.btn('edit',editing and T.done or T.move,D.width,30) then setEditing(not editing,false) end
-  else D.text(T.replay..' → '..T.layout) end
-  if ui.forceSimplifiedComposition then
-    check('noFrost',T.blur..' CSP   →   '..T.off)
-  else
-    D.text(T.blur..' CSP   —',nil,yellow)
+D.appearance={
+ az='Alternativ görünüş',bs='Alternativni izgled',ca='Aspecte alternatiu',cs='Alternativní vzhled',
+ cnr='Alternativni izgled',da='Alternativt udseende',de='Alternatives Design',et='Alternatiivne välimus',
+ en='Alternative appearance',es='Aspecto alternativo',fr='Apparence alternative',ga='Cuma mhalartach',
+ hr='Alternativni izgled',is='Annað útlit',it='Aspetto alternativo',la='Alia species',
+ lv='Alternatīvs izskats',lb='Alternativt Ausgesinn',lt='Alternatyvi išvaizda',hu='Alternatív megjelenés',
+ mt='Dehra alternattiva',nl='Alternatieve weergave',no='Alternativt utseende',pl='Alternatywny wygląd',
+ pt='Aspeto alternativo',ro='Aspect alternativ',sq='Pamje alternative',sk='Alternatívny vzhľad',
+ sl='Alternativni videz',fi='Vaihtoehtoinen ulkoasu',sv='Alternativt utseende',tr='Alternatif görünüm',
+ el='Εναλλακτική εμφάνιση',be='Альтэрнатыўны выгляд',bg='Алтернативен изглед',kk='Баламалы көрініс',
+ mk='Алтернативен изглед',ru='Альтернативный вид',sr='Алтернативни изглед',uk='Альтернативний вигляд',
+ ka='ალტერნატიული იერი',hy='Այլընտրանքային տեսք'
+}
+function D.presets()
+  local w,k=D.width,D.menuScale
+  local half=floor((w-8*k)/2)
+  local names=P.list()
+  local function choose(i)
+    P.choice,P.confirm,P.message=i,nil,nil
   end
-  slider('opacity',T.dim..' HUD',0,100,'%.0f%%')
-  slider('zoom',T.scale..' HUD',60,160)
-  D.section("02  "..T.widgets)
-  selected=D.grid(panels,selected,'panel')
+  D.text(T.saveLayout)
+  ui.setNextItemWidth(w-half-8*k)
+  local text=ui.inputText('##presetName',P.name)
+  if text~=P.name then P.name=text P.confirm=nil P.message=nil end
+  ui.sameLine()
+  if D.btn('presetNew',T.saveNew,half,28) then
+    local name=P.name:match('^%s*(.-)%s*$')
+    if name=='' or #name>96 then
+      P.message='shortName'
+    else
+      local exists=false
+      for i,n in ipairs(names) do if name==n then choose(i) exists=true break end end
+      if exists then P.message='duplicateName'
+      elseif P.act('save',name) then
+        P.name=''
+        names=P.list()
+        for i,n in ipairs(names) do if name==n then choose(i) break end end
+        P.message='saved'
+      end
+    end
+  end
+  ui.dummy(vec2(1,7*k))
+  local name=names[P.choice]
+  if name then
+    ui.setNextItemWidth(w)
+    ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(8*k,8*k))
+    if ui.beginCombo('##presetPick','') then
+      for i,n in ipairs(names) do
+        if ui.selectable('##presetChoice'..i,i==P.choice,0,vec2(0,30*k)) then choose(i) name=n end
+        D.caption(n,9,5,ui.Alignment.Start)
+      end
+      ui.endCombo()
+    end
+    ui.popStyleVar(1)
+    D.caption(name,9,39,ui.Alignment.Start)
+    if P.confirm then
+      local verb=P.confirm=='delete' and T.erase or T.replace
+      D.text(verb..' · '..name..'?')
+      if D.btn('presetYes',verb,half,28,true) then
+        if P.act(P.confirm,name) then
+          choose(P.confirm=='delete' and 1 or P.choice)
+          P.message='done'
+        end
+      end
+      ui.sameLine()
+      if D.btn('presetNo',T.cancel,half,28) then P.confirm=nil end
+    else
+      if D.btn('presetApply',T.applyCar,w,28,true) then
+        if P.act('apply',name) then P.message='applied' end
+      end
+      local current=P.default()==name
+      if D.btn('presetDefault',current and (T.restoreHUD)
+          or (T.defaultHUD),w,28) then
+        P.act('default',name) P.message=nil
+      end
+      if D.btn('presetReplace',T.replace,half,28) then P.confirm='save' P.message=nil end
+      ui.sameLine()
+      if D.btn('presetDelete',T.erase,half,28) then P.confirm='delete' P.message=nil end
+    end
+  end
+  D.text((T.newCars..' · ')..(P.default() or 'MyHud'),nil,D.muted)
+  if P.message then D.text(T[P.message],nil,D.accent) end
+end
+
+function D.layout()
+  check('accStyle',(D.appearance[T.code] or D.appearance.en)..'  ·  ACC')
+  ui.dummy(vec2(1,5*D.menuScale))
+  local k,w=D.menuScale,D.width
+  local half=floor((w-8*k)/2)
+  for i,name in ipairs({T.widgets,'HUD'}) do
+    if i>1 then ui.sameLine() end
+    if ui.invisibleButton('##layoutScope'..i,vec2(half,32*k)) then D.layoutPage=i D.globalLayout=i==2 end
+    local a,b=ui.itemRectMin(),ui.itemRectMax()
+    local on=i==(D.layoutPage or 1)
+    if ui.itemHovered() then ui.drawRectFilled(a,b,D.hover,3*k) end
+    D.write(name,a.x+5*k,a.y,half-10*k,29*k,15*k,on and D.white or D.muted,center)
+    ui.drawRectFilled(vec2(a.x,b.y-(on and 2 or 1)*k),b,on and D.accent or D.selected)
+  end
+  ui.dummy(vec2(1,7*k))
+  if not D.globalLayout then
+    selected=D.grid(panels,selected,'panel')
+    ui.dummy(vec2(1,4*k))
+  end
+  if not (replaying(ac.getSim()) and cfg.replayAutoV14) then
+    if D.btn('edit',editing and T.done or T.move,w,30,editing) then setEditing(not editing,false) end
+  else D.text(T.replay..' → '..T.layout) end
+  ui.dummy(vec2(1,7*k))
+  D.rowIndex=0
+  if D.globalLayout then
+    if ui.forceSimplifiedComposition then check('noFrost',T.blur..' CSP   →   '..T.off)
+    else D.text(T.blur..' CSP   —',nil,yellow) end
+    slider('opacity',T.dim,0,100,'%.0f%%')
+    slider('zoom',T.scale,60,160)
+    ui.dummy(vec2(1,10*k))
+    ui.separator()
+    if D.btn('resetLayout',T.reset..' · '..T.layout,w,27) then
+      for _,panelDef in ipairs(panels) do resetPanel(panelDef) end
+      cfg.zoom,cfg.opacity=100,65
+    end
+    return
+  end
   local p=panels[selected]
   local id=p[1]
-  D.section("03  "..T.position.." / "..T.layout)
-  if id=='timing' then check('sprintTiming',T.layout..' · Alternative') end
-  slider(id..'X','X   ↔',0,100)
-  slider(id..'Y','Y   ↕',0,100)
+  if id=='timing' then
+    local current=G.timingStyle()
+    local cell=floor((w-18*k)/3)
+    for i,name in ipairs({'MyHud',D.appearance[T.code] or D.appearance.en,'ACC'}) do
+      if i>1 then ui.sameLine() end
+      if D.btn('clockStyle'..i,name,cell,32,current==i) then
+        if cfg.accStyle then cfg.accTimingStyle=i
+        else
+          cfg.classicAccClock=i==3
+          if i~=3 then cfg.sprintTiming=i==2 end
+        end
+      end
+    end
+  end
+  D.section(T.position)
+  slider(id..'X','X',0,100)
+  slider(id..'Y','Y',0,100)
+  ui.dummy(vec2(1,6*k))
   slider(id..'Scale',T.scale,55,180)
   slider(id..'Dim',T.dim,0,100,'%.0f%%',id)
   if id=='radar' then
     D.text(T.radar..'   /   '..T.opacity..'   '..fmt('%.0f%%',cfg.radarTransparency),nil,dim)
   elseif cfg[id..'Dim']<0 then
     D.text(T.dim..'   =   HUD',nil,dim)
-  elseif D.btn('sharedDim',T.reset..'   →   '..T.dim..' HUD',D.width,23) then
+  elseif D.btn('sharedDim',T.reset..'   →   '..T.dim..' HUD',w,23) then
     cfg[id..'Dim']=-1
   end
-  if D.btn('resetPanel',T.reset..' · '..D.panel(id),(D.width-12*D.menuScale)/2,27) then resetPanel(p) end
-  ui.sameLine()
-  if D.btn('resetLayout',T.reset..' · '..T.layout,(D.width-12*D.menuScale)/2,27) then
-    for _,panelDef in ipairs(panels) do resetPanel(panelDef) end
-    cfg.zoom,cfg.opacity=100,65
-  end
+  ui.dummy(vec2(1,10*k))
+  ui.separator()
+  if D.btn('resetPanel',T.reset..' · '..D.panel(id),w,27) then resetPanel(p) end
 end
 function script.settings()
-  selectCarProfile()
+  P.select()
   if cfg.highContrast then
     D.accent,D.tile,D.hover,D.selected,D.muted=color(154,212,255),color(6,11,18),color(44,76,108),color(10,49,92),white
   else
     D.accent,D.tile,D.hover,D.selected,D.muted=color(116,174,225),color(22,25,32),color(41,52,68),color(29,35,46),color(183,192,205)
   end
   D.tabFill=cfg.highContrast and color(0,66,136) or color(0,49,101)
+  if ui.windowSize then ui.drawRectFilled(vec2(0,0),ui.windowSize(),cfg.highContrast and color(3,6,10) or color(15,18,24,.97)) end
   local styled=ui.StyleColor and ui.pushStyleColor and ui.popStyleColor
   local pushed=0
   if styled then
@@ -5154,27 +5788,35 @@ function script.settings()
   D.width=max(1,ui.availableSpaceX()-4)
   local k=limit(D.width/565,.9,1.04)*(cfg.largeMenu and 1.18 or 1)
   D.menuScale=k
-  ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(4*k,3*k))
-  ui.pushStyleVar(ui.StyleVar.ItemSpacing,vec2(8*k,6*k))
+  ui.pushStyleVar(ui.StyleVar.FramePadding,vec2(4*k,2*k))
+  ui.pushStyleVar(ui.StyleVar.ItemSpacing,vec2(8*k,3*k))
   ui.pushStyleVar(ui.StyleVar.ItemInnerSpacing,vec2(4*k,4*k))
   ui.pushStyleVar(ui.StyleVar.GrabMinSize,14*k)
+  D.shadeA=cfg.highContrast and color(6,11,18) or color(19,23,30)
+  D.shadeB=cfg.highContrast and color(13,18,25) or color(26,30,37)
+  D.rowIndex=0
+  D.inSettings=true
   D.top()
+  ui.beginGroup(D.width)
   if tab==2 then profileSelector() input.columns() end
-  local child=ui.beginChild('MyHudContent'..tab,vec2(0,0),false)
+  local child=ui.beginChild('MyHudContent'..tab..(tab==2 and '_'..D.bindGroup or ''),vec2(0,0),false)
   if child then
     D.width=tab==2 and input.bindingWidth or max(1,ui.availableSpaceX()-5*k)
     D.content(k)
   end
   ui.endChild()
+  ui.endGroup()
+  D.inSettings=false
   ui.popDWriteFont()
   ui.popStyleVar(4)
   D.menuScale=1
   if pushed>0 then ui.popStyleColor(pushed) end
 end
 function D.content(k)
-  if tab==1 then D.widgets()
+  if tab==1 or (tab>=9 and tab<=11) then D.widgets()
   elseif tab==2 then D.binds()
   elseif tab==3 then D.layout()
+  elseif tab==12 then D.presets()
   elseif tab==4 then D.mfd()
   elseif tab==5 then D.section(T.fuel.." / "..T.calculator); check('fuelPlan',T.fuel.." / "..T.calculator.." · HUD"); D.text(T.fuelVisibility,nil,D.muted); planner.draw()
   elseif tab==6 then D.mapSettings()
