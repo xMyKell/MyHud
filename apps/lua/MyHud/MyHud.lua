@@ -644,6 +644,7 @@ do
       for _,id in ipairs(hits) do l.initial[id]=true end
     end
   end
+  function input.listening() return listening~=nil end
   function input.poll(profile,gui,dt,rep)
     deviceAge=deviceAge+dt
     noticeTTL=noticeTTL-dt
@@ -6128,6 +6129,7 @@ function script.update(dt)
     heldID=nil
   end
   if rep~=replay then
+    G.replayTabOpen=false
     race.inbox,race.retired={},{}
     G.pageReady,G.mfdClick=nil,nil
     mode,cursor=0,1
@@ -6161,7 +6163,20 @@ function script.update(dt)
   end
   if keys.hud:pressed() then cfg.enabled=not cfg.enabled end
   -- Only explicit toggles persist. Temporary hides and hold presses do not.
-  if not cfg.enabled or not cfg.board or (replay and cfg.replayAutoV14) then showBoard(false)
+  if not cfg.enabled or not cfg.board then showBoard(false)
+  elseif replay and cfg.replayAutoV14 then
+    -- Keep replay-only toggles separate from the saved driving layout.
+    local b=keys.board
+    if not cfg.tabExclusive or b.key~=9 or b.mod~=0 then
+      G.replayTabOpen=false
+      showBoard(false)
+    elseif cfg.hold then
+      G.replayTabOpen=false
+      showBoard(b.tabHeld or b.tabPress)
+    else
+      if b.tabPress then G.replayTabOpen=not G.replayTabOpen end
+      showBoard(G.replayTabOpen)
+    end
   elseif cfg.hold then showBoard(keys.board:down() or keys.board.tabPress or keys.board.tabHeld)
   else
     if keys.board:pressed() then cfg.boardOpen=not cfg.boardOpen end
@@ -6296,7 +6311,7 @@ function script.drawHUD()
   local rep=replaying(sim)
   if not rep then G.replayFirst=nil end
   -- Keep bindings responsive even if a paused replay only calls the UI path.
-  if rep~=replay or rep and (sim.frame==nil or replayRenderFrame~=sim.frame) then script.update(gui.dt or 0) end
+  if not G.tabDrawing and (rep~=replay or rep and (sim.frame==nil or replayRenderFrame~=sim.frame)) then script.update(gui.dt or 0) end
   if not cfg.enabled then G.traceHistory=nil return end
   local target=rep and sim.focusedCar or 0
   if not target or target<0 or target>=sim.carsCount or not ac.getCar(target) then
@@ -6368,7 +6383,10 @@ function script.drawHUD()
       box(0,0,5,42,cfg.accStyle and G.skin.red or G.accent,2)
       D.label(8,0,224,42,G.replayLastTurn or "T--",22,white,center)
     end
+    local boardVisible=open and cfg.board and cfg.tabExclusive and not editing
+    if boardVisible then standings() end
     if editing then overlay(gui) end
+    if G.tabDrawing then return not boardVisible or #grid>0 end
     return
   end
   local full=(open and cfg.board) or (editing and editTable)
@@ -6427,13 +6445,20 @@ if ui.onExclusiveHUD then
     local previous=G.tabActive
     G.tabActive=false
     if not cfg.tabExclusive then return false end
-    if mode~='game' or not cfg.enabled or not cfg.board or editing or capturing then return false end
+    if (mode~='game' and mode~='replay') or not cfg.enabled or not cfg.board or editing or input.listening() then return false end
     local b=keys and keys.board
-    if not b or b.key~=9 or b.mod~=0 or not b.tabHeld or not ac.isKeyDown(9) then return false end
+    if not b or b.key~=9 or b.mod~=0 or not ac.isKeyDown(9) then return false end
     local gui,sim=ac.getUI(),ac.getSim()
     if gui.ctrlDown or gui.altDown or gui.shiftDown or gui.superDown or gui.wantCaptureKeyboard
       or gui.uiHidden or (gui.appsHidden and not previous) or sim.isWindowForeground==false
-      or sim.isInMainMenu or sim.isPaused or replaying(sim) then return false end
+      then return false end
+    local rep=replaying(sim)
+    if not rep and (mode=='replay' or sim.isInMainMenu or sim.isPaused) then return false end
+    -- Paused replay can run UI alone. Poll before deciding whether to suppress AC.
+    if rep and (not replay or replayRenderFrame~=sim.frame or (sim.frame==nil and not b.tabHeld)) then
+      if not pcall(script.update,gui.dt or 0) then return false end
+    end
+    if not keys.board.tabHeld then return false end
     G.tabDrawing=true
     local success,drawn=pcall(script.drawHUD)
     G.tabDrawing=false
